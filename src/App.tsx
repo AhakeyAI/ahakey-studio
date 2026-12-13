@@ -40,6 +40,7 @@ import {
   rememberSetup,
 } from "./features/setup/SetupGuide";
 import { watchWindowClose } from "./runtime/window";
+import { AhaTypePanel } from "./features/ahatype/AhaTypePanel";
 import "./App.css";
 
 const macDesktop = isTauri() && /Mac/.test(navigator.platform);
@@ -50,6 +51,7 @@ type Sheet =
   | "system"
   | "help"
   | "welcome"
+  | "ahatype"
   | "voice"
   | "firmware"
   | "about";
@@ -60,6 +62,7 @@ const sheetTitles: Record<Sheet, string> = {
   help: "AhaKey Studio 帮助中心",
   welcome: "开始使用 AhaKey",
   voice: "语音输入",
+  ahatype: "AhaType",
   firmware: "固件升级",
   about: "关于 AhaKey Studio",
 };
@@ -220,6 +223,11 @@ export default function App() {
   useEffect(() => watchRuntime(setRuntime), []);
   useEffect(watchWindowClose, []);
   useEffect(() => {
+    const open = () => setSheet("ahatype");
+    window.addEventListener("ahakey-open-ahatype", open);
+    return () => window.removeEventListener("ahakey-open-ahatype", open);
+  }, []);
+  useEffect(() => {
     function dismiss(event: PointerEvent) {
       if (menu.current && !menu.current.contains(event.target as Node))
         menu.current.open = false;
@@ -358,6 +366,21 @@ export default function App() {
           </button>
         </div>
         <div className="toolbar-spacer" />
+        {runtime.inspection?.methods.includes("ahatype.control") && (
+          <button className="voice-status" onClick={() => openSheet("ahatype")}>
+            <i
+              className={`status-dot ${runtime.inspection.snapshot.ahatype?.enabled ? "green" : "gray"}`}
+            />
+            <span>
+              <strong>AhaType</strong>
+              <small>
+                {runtime.inspection.snapshot.ahatype?.enabled
+                  ? "已开启"
+                  : "已关闭"}
+              </small>
+            </span>
+          </button>
+        )}
         <button className="voice-status" onClick={() => openSheet("voice")}>
           <i className="status-dot gray" />
           <span>
@@ -618,6 +641,9 @@ export default function App() {
           {sheet === "help" ? <HelpPanel /> : null}
           {sheet === "welcome" ? (
             <SetupGuide runtime={runtime} onClose={() => setSheet(null)} />
+          ) : null}
+          {sheet === "ahatype" ? (
+            <AhaTypePanel key={runtime.generation} runtime={runtime} />
           ) : null}
           {sheet === "voice" ? (
             <VoicePanel key={runtime.generation} runtime={runtime} />

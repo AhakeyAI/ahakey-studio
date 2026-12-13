@@ -11,6 +11,7 @@ test("close releases the WebView and a recreated page restores drafts without wr
   await installRuntime(page);
   await installWindowLifecycle(page);
   await page.goto("/");
+  await page.getByRole("button", { name: "修改", exact: true }).click();
   const key = page.getByRole("combobox", { name: "按键", exact: true });
   await key.selectOption("5");
   await expect
@@ -21,6 +22,7 @@ test("close releases the WebView and a recreated page restores drafts without wr
     "plugin:window|destroy",
   ]);
   await page.reload();
+  await page.getByRole("button", { name: "修改", exact: true }).click();
   await expect(key).toHaveValue("5");
   expect(
     await page.evaluate(() => (window as any).studioTest.requests),

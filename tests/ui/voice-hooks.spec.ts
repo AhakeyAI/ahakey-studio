@@ -290,7 +290,7 @@ test("voice recording is explicit, stop targets the original session, and reload
   await page.evaluate(() => (window as any).featuresTest.disconnect());
   await expect(page.getByRole("button", { name: "开始试录" })).toBeDisabled();
 });
-test("removed AI page has no entry and lever links open device information", async ({
+test("removed AI page stays hidden and the physical lever opens its inspector", async ({
   page,
 }) => {
   await install(page);
@@ -298,7 +298,7 @@ test("removed AI page has no entry and lever links open device information", asy
   await expect(
     page.getByRole("button", { name: "AI 编程联动", exact: true }),
   ).toHaveCount(0);
-  for (const name of [/^拨杆/, /^查看拨杆状态$/]) {
+  for (const name of [/^拨杆/]) {
     await page.getByRole("button", { name }).click();
     await expect(page.getByRole("dialog")).toContainText("设备信息");
     await expect(
@@ -306,6 +306,10 @@ test("removed AI page has no entry and lever links open device information", asy
     ).toHaveCount(0);
     await page.keyboard.press("Escape");
   }
+  await page.getByRole("button", { name: "配置拨杆", exact: true }).click();
+  await expect(
+    page.getByRole("complementary", { name: "配置检查器" }),
+  ).toContainText("实体拨杆");
   expect(
     await page.evaluate(() => (window as any).featuresTest.calls),
   ).toHaveLength(0);

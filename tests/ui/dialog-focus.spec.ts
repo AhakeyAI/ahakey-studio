@@ -16,6 +16,10 @@ test("opening device information starts on its title and Tab still highlights co
     dialog.getByRole("heading", { name: "设备信息", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Tab");
+  const capabilities = dialog.locator("summary").filter({ hasText: "功能支持情况" });
+  await expect(capabilities).toBeFocused();
+  await expect(capabilities).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Tab");
   const identifier = dialog.locator("summary").filter({ hasText: "设备标识" });
   await expect(identifier).toBeFocused();
   await expect(identifier).toHaveCSS("outline-style", "solid");
@@ -27,19 +31,20 @@ test("opening device information starts on its title and Tab still highlights co
   ).toBeFocused();
 });
 
-test("write confirmation keeps cancel as the initial action", async ({
-  page,
-}) => {
-  await installRuntime(page);
+test("legacy write confirmation starts on return to read", async ({ page }) => {
+  await installRuntime(page, false, 0, true);
   await page.addInitScript(() =>
     localStorage.setItem("ahakey.studio.setup.v1", "seen"),
   );
   await page.goto("/");
+  await page.getByRole("button", { name: "修改", exact: true }).click();
   await page
     .getByRole("combobox", { name: "按键", exact: true })
     .selectOption("5");
-  await page.getByRole("button", { name: "写入修改，1", exact: true }).click();
+  await page.getByRole("button", { name: "写入键盘", exact: true }).click();
   await expect(
-    page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }),
+    page
+      .getByRole("dialog")
+      .getByRole("button", { name: "返回读取", exact: true }),
   ).toBeFocused();
 });

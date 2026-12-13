@@ -11,6 +11,8 @@ test("all workspace pages use readable type and fit the desktop viewport", async
   await installRuntime(page);
   await page.setViewportSize({ width: 1120, height: 800 });
   await page.goto("/");
+  await auditLayout(page, "key-view");
+  await page.getByRole("button", { name: "修改", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "动作类型" })).toBeVisible();
   await auditLayout(page, "keymap");
   await page
@@ -25,7 +27,7 @@ test("all workspace pages use readable type and fit the desktop viewport", async
   await page.getByRole("button", { name: "灯条与亮度", exact: true }).click();
   await auditLayout(page, "settings");
   await page
-    .getByRole("textbox", { name: /提交键描述/ })
+    .getByText("亮度为整机设置，四个模式共用。", { exact: true })
     .scrollIntoViewIfNeeded();
   await auditLayout(page, "settings-bottom");
   for (const [button, name] of [

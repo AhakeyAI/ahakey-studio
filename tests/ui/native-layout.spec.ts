@@ -29,25 +29,25 @@ test("canvas selection shares the mode and key with the editor without writing o
   await expect(
     page.getByRole("complementary", { name: "配置检查器" }),
   ).toContainText("Key 3");
+  await page.getByRole("button", { name: "修改", exact: true }).click();
   await page
     .getByRole("combobox", { name: "按键", exact: true })
     .selectOption("5");
   await page.getByRole("tab", { name: "Codex", exact: true }).click();
+  await page.getByRole("button", { name: "修改", exact: true }).click();
   await expect(
     page.getByRole("combobox", { name: "按键", exact: true }),
   ).toHaveValue("4");
   await page.getByRole("tab", { name: "Cursor", exact: true }).click();
+  await page.getByRole("button", { name: "修改", exact: true }).click();
   await expect(
     page.getByRole("combobox", { name: "按键", exact: true }),
   ).toHaveValue("5");
   expect(
     await page.evaluate(() => (window as any).studioTest.requests),
   ).toHaveLength(0);
-  await page.getByRole("button", { name: "写入修改，1", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText(
-    "写入模式 2 的 1 个键位",
-  );
-  await page.getByRole("button", { name: "确认写入", exact: true }).click();
+  await page.getByRole("button", { name: "写入键盘", exact: true }).click();
+
   const requests = await page.evaluate(
     () => (window as any).studioTest.requests,
   );
@@ -132,6 +132,7 @@ test("editor follows hardware mode changes and reconnect while preserving per-mo
     );
   await expect(tab("Codex")).toHaveAttribute("aria-selected", "true");
   await tab("Cursor").click();
+  await page.getByRole("button", { name: "修改", exact: true }).click();
   await key.selectOption("5");
   await update({ batteryPercent: 76, lever: "automatic" });
   await expect(tab("Cursor")).toHaveAttribute("aria-selected", "true");
@@ -142,6 +143,7 @@ test("editor follows hardware mode changes and reconnect while preserving per-mo
   ).toContainText("custom，Mode 4");
   await update({ workMode: 1 });
   await expect(tab("Cursor")).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "修改", exact: true }).click();
   await expect(key).toHaveValue("5");
   await expect(page.locator(".inspector-heading")).toContainText("未写入");
   await update({ connectionState: "disconnected", workMode: null });
@@ -149,6 +151,7 @@ test("editor follows hardware mode changes and reconnect while preserving per-mo
   await update({ connectionState: "ready", workMode: 2 });
   await expect(tab("Codex")).toHaveAttribute("aria-selected", "true");
   await tab("Cursor").click();
+  await page.getByRole("button", { name: "修改", exact: true }).click();
   await expect(key).toHaveValue("5");
   expect(
     await page.evaluate(
