@@ -39,6 +39,10 @@ const modifierNames: Record<Modifier, string> = {
 };
 export function actionLabel(action: Action | null): string {
   if (!action) return "未读取";
+  if (action.type === "consumer")
+    return action.usage === 0xcf
+      ? "系统听写"
+      : `Consumer 0x${action.usage.toString(16).toUpperCase()}`;
   if (action.type === "disabled") return "禁用";
   if (action.type === "macro") return `宏，${action.steps.length} 步`;
   return [
@@ -106,12 +110,20 @@ function newStep(type: MacroStep["type"]): MacroStep {
 export function ActionEditor({
   action,
   onChange,
+  detailsOnly = false,
+  allowConsumer = false,
+  maxMacroSteps = 49,
 }: {
   action: Action | null;
   onChange: (action: Action) => void;
+  detailsOnly?: boolean;
+  allowConsumer?: boolean;
+  maxMacroSteps?: number;
 }) {
   const error = action ? validateAction(action) : null;
   function changeType(type: string) {
+    if (type === "consumer" && allowConsumer)
+      onChange({ type: "consumer", usage: 0xcf });
     if (type === "disabled") onChange({ type: "disabled" });
     if (type === "shortcut")
       onChange({ type: "shortcut", modifiers: [], keyCode: 4 });
@@ -142,21 +154,42 @@ export function ActionEditor({
   }
   return (
     <div className="action-editor">
-      <label className="field-label">
-        动作类型
-        <select
-          aria-label="动作类型"
-          value={action?.type ?? "unknown"}
-          onChange={(event) => changeType(event.target.value)}
-        >
-          <option value="unknown" disabled>
-            选择动作
-          </option>
-          <option value="shortcut">快捷键</option>
-          <option value="macro">宏</option>
-          <option value="disabled">禁用</option>
-        </select>
-      </label>
+      {!detailsOnly && (
+        <label className="field-label">
+          动作类型
+          <select
+            aria-label="动作类型"
+            value={
+              action?.type === "consumer" && action.usage !== 0xcf
+                ? "consumerUnknown"
+                : (action?.type ?? "unknown")
+            }
+            onChange={(event) => changeType(event.target.value)}
+          >
+            <option value="unknown" disabled>
+              选择动作
+            </option>
+            {allowConsumer || action?.type === "consumer" ? (
+              <option value="consumer" disabled={!allowConsumer}>
+                系统听写
+              </option>
+            ) : null}
+            {action?.type === "consumer" && action.usage !== 0xcf ? (
+              <option value="consumerUnknown" disabled>
+                {actionLabel(action)}（设备当前动作）
+              </option>
+            ) : null}
+            <option value="shortcut">快捷键</option>
+            <option value="macro">宏</option>
+            <option value="disabled">禁用</option>
+          </select>
+        </label>
+      )}
+      {action?.type === "consumer" && action.usage === 0xcf ? (
+        <p className="field-hint">
+          交给 macOS 系统听写，Studio 不启动录音。仅更改当前模式的 Voice 键。
+        </p>
+      ) : null}
       {action?.type === "shortcut" ? (
         <>
           <KeyCode
@@ -189,7 +222,10 @@ export function ActionEditor({
       {action?.type === "macro" ? (
         <div className="macro-editor">
           <div className="macro-heading">
-            宏步骤 <span>{action.steps.length} / 49</span>
+            宏步骤{" "}
+            <span>
+              {action.steps.length} / {maxMacroSteps}
+            </span>
           </div>
           {action.steps.map((step, index) => (
             <div className="macro-step" key={index}>
@@ -285,7 +321,7 @@ export function ActionEditor({
           <button
             className="secondary-button"
             type="button"
-            disabled={action.steps.length >= 49}
+            disabled={action.steps.length >= maxMacroSteps}
             onClick={() =>
               onChange({
                 ...action,

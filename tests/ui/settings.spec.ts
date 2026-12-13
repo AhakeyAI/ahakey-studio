@@ -21,7 +21,7 @@ async function install(
       partial = false,
       supported = true,
       readable = false,
-      transaction = false,
+      transaction = true,
     }) => {
       const w = window as any;
       const saved = sessionStorage.getItem("settings-fixture");
@@ -53,6 +53,11 @@ async function install(
                 : {}),
             },
           };
+      if (!state.document.readback && !state.document.read)
+        state.document.readback = {
+          device: { brightnessPercent: 75 },
+          modes: [],
+        };
       const view: any = {
         status: "connected",
         generation: 1,
@@ -69,7 +74,7 @@ async function install(
             "operation.get",
             "operation.pause",
             "operation.resume",
-            ...(supported ? ["configuration.patch"] : []),
+            ...(supported ? ["configuration.patch", "brightness.edit"] : []),
           ],
           snapshot: {
             instanceId: "a",
@@ -124,7 +129,31 @@ async function install(
           );
           publish();
         },
-        complete() {
+        external(value: number) {
+          state.document.readback = {
+            device: { brightnessPercent: value },
+            modes: [],
+          };
+          view.configurationEpochs.x1 = String(
+            Number(view.configurationEpochs.x1 ?? 0) + 1,
+          );
+          publish();
+        },
+        backendConflict(value: number) {
+          state.nextConflict = value;
+        },
+        legacy() {
+          delete state.document.readback;
+          state.document.read = {
+            status: "failed",
+            attempt: 1,
+            maxAttempts: 1,
+            errorCode: "UNSUPPORTED_CONFIGURATION",
+          };
+          view.configurationEpochs.x1 = "legacy";
+          publish();
+        },
+        complete(verified = true) {
           const request = state.requests.at(-1);
           const op = state.operations.find(
             (op: any) => op.operationId === request.operationId,
@@ -137,10 +166,15 @@ async function install(
           if (op.configurationProgress)
             Object.assign(op.configurationProgress, {
               fieldsAcknowledged: 1,
-              fieldsVerified: 1,
+              fieldsVerified: verified ? 1 : 0,
               phase: "complete",
               saveAcknowledged: true,
             });
+          if (verified)
+            state.document.readback = {
+              device: { brightnessPercent: request.brightnessPercent },
+              modes: [],
+            };
           state.document.baseToken = "base-b";
           view.configurationEpochs.x1 = "1";
           publish();
@@ -217,8 +251,25 @@ async function install(
             publish();
             return structuredClone(op);
           }
-          if (command === "runtime_patch_configuration") {
+          if (command === "runtime_edit_brightness") {
             state.requests.push(structuredClone(args.request));
+            if (state.nextConflict !== undefined) {
+              state.operations.push({
+                operationId: args.request.operationId,
+                deviceId: "x1",
+                status: "failed",
+                effect: "none",
+                progress: 0,
+                errorCode: "CONFIGURATION_CONFLICT",
+                brightnessConflict: { current: state.nextConflict },
+              });
+              delete state.nextConflict;
+              publish();
+              return {
+                operationId: args.request.operationId,
+                status: "failed",
+              };
+            }
             state.operations.push({
               operationId: args.request.operationId,
               deviceId: "x1",
@@ -253,359 +304,290 @@ async function install(
 }
 async function editor(page: Page) {
   await page.goto("/");
-  {
-    const taskSheet = page.getByRole("dialog", {
-      name: "任务记录",
-      exact: true,
-    });
-    if (await taskSheet.isVisible())
-      await taskSheet
-        .getByRole("button", { name: "完成", exact: true })
-        .click();
-  }
-  await page.getByRole("button", { name: "亮度与描述", exact: true }).click();
+  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.getByRole("button", { name: "修改", exact: true }).click();
 }
-async function sync(page: Page) {
-  await page
-    .getByRole("button", { name: "同步设置到编辑区", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "保存草稿并同步设置", exact: true })
-    .click();
-}
+const brightness = (page: Page) =>
+  page.getByRole("spinbutton", { name: "全局亮度", exact: true });
+const write = (page: Page) =>
+  page.getByRole("button", { name: "写入键盘", exact: true });
 
-test("explicit sync leaves unknown fields unknown and makes previous drafts recoverable", async ({
+test("brightness has native view/edit, mode exit, persistent drafts and scoped confirmed writes", async ({
   page,
 }) => {
-  await install(page, { partial: true });
+  await install(page, { readable: true });
   await editor(page);
+  await expect(brightness(page)).toHaveValue("75");
+  await brightness(page).fill("57");
+  await page.getByRole("button", { name: "返回", exact: true }).click();
+  await expect(brightness(page)).toHaveCount(0);
+  await page.keyboard.press("Meta+e");
+  await expect(brightness(page)).toHaveValue("57");
+  await auditLayout(page, "brightness-edit");
+  await page.getByRole("tab", { name: "Codex", exact: true }).click();
+  await expect(brightness(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "修改", exact: true }).click();
+  await write(page).click();
+  await expect(brightness(page)).toBeDisabled();
+  const requests = await page.evaluate(
+    () => (window as any).fieldsTest.state.requests,
+  );
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({
+    brightnessPercent: 57,
+    brightnessBaseline: { kind: "observed", value: 75 },
+  });
+  expect(requests[0].descriptions).toBeUndefined();
+  await page.evaluate(() => (window as any).fieldsTest.complete());
   await expect(
-    page.getByText("已知 1 / 17 项设置", { exact: true }),
+    page.getByRole("dialog", { name: "亮度已写入并读回确认", exact: true }),
   ).toBeVisible();
-  const brightness = page.getByRole("spinbutton", {
-    name: "全局亮度",
-    exact: true,
-  });
-  const description = page.getByRole("textbox", {
-    name: "模式 1，Voice 键描述",
-    exact: true,
-  });
-  await expect(brightness).toHaveValue("");
-  await sync(page);
-  await expect(brightness).toHaveValue("75");
-  await expect(description).toHaveValue("");
-  await description.fill("Draft");
-  await sync(page);
-  await expect(description).toHaveValue("");
+  await page.getByRole("button", { name: "完成编辑", exact: true }).click();
+  await expect(
+    page.getByText("设备当前亮度：57%", { exact: true }),
+  ).toBeVisible();
+  await auditLayout(page, "brightness-inspector");
+  await page.screenshot({ path: "test-results/brightness-inspector.png" });
+  await page.reload();
+  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  expect(
+    await page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem("ahakey.studio.keymap.v1")!)
+          .settingsDrafts.x1.fields.brightness.dirty,
+    ),
+  ).toBe(false);
+});
+
+test("fresh read conflicts retain the frozen draft and adopting archives it without a write", async ({
+  page,
+}) => {
+  await install(page);
+  await editor(page);
+  await brightness(page).fill("57");
+  await page.evaluate(() => (window as any).fieldsTest.external(42));
+  await write(page).click();
+  await expect(
+    page.getByRole("dialog", { name: "键盘亮度已变化" }),
+  ).toContainText("42%");
+  await auditLayout(page, "brightness-conflict");
+  expect(
+    await page.evaluate(() => (window as any).fieldsTest.state.requests),
+  ).toEqual([]);
+  await page
+    .getByRole("button", { name: "采用这次读回值", exact: true })
+    .click();
+  await expect(brightness(page)).toHaveValue("42");
   await page
     .getByRole("button", { name: "恢复上次同步前的设置草稿", exact: true })
     .click();
-  await expect(description).toHaveValue("Draft");
-  expect(
-    await page.evaluate(() => (window as any).fieldsTest.state.requests),
-  ).toEqual([]);
-});
-
-test("only changed descriptions are sent, newer edits survive completion and reload", async ({
-  page,
-}) => {
-  await install(page, { partial: true });
-  await editor(page);
-  await sync(page);
-  const description = page.getByRole("textbox", {
-    name: "模式 1，Voice 键描述",
-    exact: true,
-  });
-  await description.fill("Plan");
-  await page.getByRole("button", { name: "写入设置，1", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText(
-    "部分设备当前值尚未读取",
-  );
-  await auditLayout(page, "confirm-settings");
-  await page.getByRole("button", { name: "确认写入设置", exact: true }).click();
-  await description.fill("New draft");
-  await page.getByRole("button", { name: "键位编辑", exact: true }).click();
+  await expect(brightness(page)).toHaveValue("57");
+  await write(page).click();
   await page
-    .getByRole("combobox", { name: "动作类型", exact: true })
-    .selectOption("disabled");
-  await expect(
-    page.getByRole("button", { name: "写入修改，1", exact: true }),
-  ).toBeDisabled();
-  await page.reload();
-  {
-    const taskSheet = page.getByRole("dialog", {
-      name: "任务记录",
-      exact: true,
-    });
-    if (await taskSheet.isVisible())
-      await taskSheet
-        .getByRole("button", { name: "完成", exact: true })
-        .click();
-  }
-  await page.getByRole("button", { name: "亮度与描述", exact: true }).click();
-  await expect(description).toHaveValue("New draft");
-  await page.evaluate(() => (window as any).fieldsTest.complete());
-  await expect(
-    page.getByRole("button", { name: "写入设置，1", exact: true }),
-  ).toBeEnabled();
-  await expect(description).toHaveValue("New draft");
+    .getByRole("button", { name: "确认覆盖这次读回值", exact: true })
+    .click();
   const requests = await page.evaluate(
     () => (window as any).fieldsTest.state.requests,
   );
   expect(requests).toHaveLength(1);
-  expect(requests[0].brightnessPercent).toBeUndefined();
-  expect(requests[0].descriptions).toEqual([
-    { mode: 0, index: 0, description: "Plan" },
-  ]);
-  await auditLayout(page, "settings-populated");
-  await page.getByRole("button", { name: /任务记录/, exact: false }).click();
-  await expect(page.locator(".operation-device")).toContainText(
-    "模式 1，Voice 键描述",
-  );
+  expect(requests[0].brightnessBaseline).toEqual({
+    kind: "observed",
+    value: 42,
+  });
 });
 
-test("brightness changes do not resend descriptions and offline drafts stay editable", async ({
+test("backend conflicts and changes after review are shown before another write", async ({
   page,
 }) => {
   await install(page);
   await editor(page);
-  await sync(page);
-  const brightness = page.getByRole("spinbutton", {
-    name: "全局亮度",
-    exact: true,
-  });
-  await brightness.fill("57");
-  await page.getByRole("button", { name: "写入设置，1", exact: true }).click();
-  await page.getByRole("button", { name: "确认写入设置", exact: true }).click();
-  const requests = await page.evaluate(
-    () => (window as any).fieldsTest.state.requests,
-  );
-  expect(requests[0].brightnessPercent).toBe(57);
-  expect(requests[0].descriptions).toBeUndefined();
-  await page.evaluate(() => (window as any).fieldsTest.disconnect());
-  await brightness.fill("42");
-  await expect(brightness).toHaveValue("42");
+  await brightness(page).fill("57");
+  await page.evaluate(() => (window as any).fieldsTest.backendConflict(42));
+  await write(page).click();
   await expect(
-    page.getByRole("button", { name: "写入设置，1", exact: true }),
-  ).toBeDisabled();
-});
-
-test("older Runtime allows drafting but disables unsupported field writes", async ({
-  page,
-}) => {
-  await install(page, { supported: false });
-  await editor(page);
+    page.getByRole("dialog", { name: "键盘亮度已变化" }),
+  ).toContainText("42%");
+  await page.evaluate(() => (window as any).fieldsTest.external(43));
   await page
-    .getByRole("spinbutton", { name: "全局亮度", exact: true })
-    .fill("57");
-  await expect(page.getByText(/当前 Runtime 不支持字段级设置/)).toBeVisible();
+    .getByRole("button", { name: "确认覆盖这次读回值", exact: true })
+    .click();
   await expect(
-    page.getByRole("button", { name: "写入设置，1", exact: true }),
-  ).toBeDisabled();
+    page.getByRole("dialog", { name: "键盘亮度已变化" }),
+  ).toContainText("43%");
   expect(
     await page.evaluate(() => (window as any).fieldsTest.state.requests),
-  ).toEqual([]);
+  ).toHaveLength(1);
 });
 
-test("clearing a known description is an explicit empty field replacement", async ({
+test("ACK-only completion leaves a durable draft and displays the lower confirmation level", async ({
   page,
 }) => {
   await install(page);
   await editor(page);
-  await sync(page);
-  const description = page.getByRole("textbox", {
-    name: "模式 1，Voice 键描述",
-    exact: true,
-  });
-  await expect(description).toHaveValue("voice");
-  await page
-    .getByRole("button", { name: "清空Voice 键描述", exact: true })
-    .click();
-  await expect(description).toHaveValue("");
-  await expect(description).toHaveAttribute("placeholder", "空描述");
-  await page.getByRole("button", { name: "写入设置，1", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("空描述");
-  await page.getByRole("button", { name: "确认写入设置", exact: true }).click();
-  const requests = await page.evaluate(
-    () => (window as any).fieldsTest.state.requests,
-  );
-  expect(requests).toHaveLength(1);
-  expect(requests[0].descriptions).toEqual([
-    { mode: 0, index: 0, description: "" },
-  ]);
-  expect(requests[0].brightnessPercent).toBeUndefined();
-});
-
-test("hardware reading survives UI reload, blocks writes, and requires explicit draft sync", async ({
-  page,
-}) => {
-  await install(page, { readable: true });
-  await editor(page);
-  await page.getByRole("spinbutton", { name: "亮度" }).fill("49");
-  await page
-    .getByRole("button", { name: "从设备完整读取", exact: true })
-    .click();
-  await expect(page.getByText("正在从设备读取，第 1 / 3 次")).toBeVisible();
+  await brightness(page).fill("57");
+  await write(page).click();
+  await page.evaluate(() => (window as any).fieldsTest.complete(false));
   await expect(
-    page.getByRole("button", { name: "写入设置，1", exact: true }),
-  ).toBeDisabled();
-  await expect(
-    page.getByRole("button", { name: "同步设置到编辑区", exact: true }),
-  ).toBeDisabled();
-  await page.getByRole("spinbutton", { name: "亮度" }).fill("51");
-  await page.reload();
-  {
-    const taskSheet = page.getByRole("dialog", {
-      name: "任务记录",
+    page.getByRole("dialog", {
+      name: "键盘已应答，亮度尚未读回确认",
       exact: true,
-    });
-    if (await taskSheet.isVisible())
-      await taskSheet
-        .getByRole("button", { name: "完成", exact: true })
-        .click();
-  }
-  await page.getByRole("button", { name: "亮度与描述", exact: true }).click();
-  await expect(page.getByText("正在从设备读取，第 1 / 3 次")).toBeVisible();
-  expect(
-    await page.evaluate(() => (window as any).fieldsTest.state.readRequests),
-  ).toBe(1);
-  await page.evaluate(() => (window as any).fieldsTest.retryRead());
-  await expect(page.getByText("正在从设备读取，第 2 / 3 次")).toBeVisible();
-  await page.evaluate(() => (window as any).fieldsTest.finishRead());
-  await expect(page.getByText("读回完成，请同步到编辑区。")).toBeVisible();
-  await expect(page.getByRole("spinbutton", { name: "亮度" })).toHaveValue(
-    "51",
-  );
-  await sync(page);
-  await expect(page.getByRole("spinbutton", { name: "亮度" })).toHaveValue(
-    "62",
-  );
-  expect(
-    await page.evaluate(() => (window as any).fieldsTest.state.requests),
-  ).toEqual([]);
-});
-
-test("failed hardware read exposes manual retry and shares its state across configuration pages", async ({
-  page,
-}) => {
-  await install(page, { readable: true });
-  await editor(page);
-  await page
-    .getByRole("button", { name: "从设备完整读取", exact: true })
-    .click();
-  await page.evaluate(() => (window as any).fieldsTest.finishRead(true));
-  await expect(
-    page.getByText("设备读取失败（CONFIGURATION_CHANGED），可以手动重试。"),
+    }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "重试设备读取", exact: true }).click();
-  expect(
-    await page.evaluate(() => (window as any).fieldsTest.state.readRequests),
-  ).toBe(2);
-  await page.getByRole("button", { name: "键位编辑", exact: true }).click();
-  await expect(page.getByText("正在从设备读取，第 1 / 3 次")).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "同步到编辑区", exact: true }),
-  ).toHaveCount(0);
-});
-
-test("configuration pause and explicit resume retain original task and newer draft after reload", async ({
-  page,
-}) => {
-  await install(page, { transaction: true });
-  await editor(page);
-  await page
-    .getByRole("textbox", { name: "模式 1，Voice 键描述", exact: true })
-    .fill("Frozen");
-  await page.getByRole("button", { name: "写入设置，1", exact: true }).click();
-  await page.getByRole("button", { name: "确认写入设置", exact: true }).click();
-  await page.getByRole("button", { name: /^任务记录/ }).click();
-  await page.getByRole("button", { name: "暂停配置写入", exact: true }).click();
-  await expect(page.getByText("已在完整字段写入后暂停。")).toBeVisible();
+  await page.getByRole("button", { name: "完成编辑", exact: true }).click();
   await page.reload();
-  await page.getByRole("button", { name: /^任务记录/ }).click();
-  await expect(
-    page.getByRole("button", { name: "核验并继续配置", exact: true }),
-  ).toBeEnabled();
+  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.getByRole("button", { name: "修改", exact: true }).click();
+  await expect(brightness(page)).toHaveValue("57");
   expect(
-    await page.evaluate(() => (window as any).fieldsTest.state.controls.length),
-  ).toBe(1);
-  {
-    const taskSheet = page.getByRole("dialog", {
-      name: "任务记录",
-      exact: true,
-    });
-    if (await taskSheet.isVisible())
-      await taskSheet
-        .getByRole("button", { name: "完成", exact: true })
-        .click();
-  }
-  await page.getByRole("button", { name: "亮度与描述", exact: true }).click();
-  await page
-    .getByRole("textbox", { name: "模式 1，Voice 键描述", exact: true })
-    .fill("Newer draft");
-  await page.getByRole("button", { name: /^任务记录/ }).click();
-  await page
-    .getByRole("button", { name: "核验并继续配置", exact: true })
-    .click();
-  await expect(
-    page.getByText(
-      "发现外部修改或无法读取的字段时会停下来；编辑区的新草稿不会加入本次任务。",
+    await page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem("ahakey.studio.keymap.v1")!)
+          .settingsDrafts.x1.fields.brightness.dirty,
     ),
-  ).toBeVisible();
-  expect(
-    await page.evaluate(() => (window as any).fieldsTest.state.controls.length),
-  ).toBe(1);
-  await page.getByRole("button", { name: "核验并继续", exact: true }).click();
-  const captured = await page.evaluate(() => (window as any).fieldsTest.state);
-  expect(captured.requests).toHaveLength(1);
-  expect(captured.controls).toEqual([
-    { id: captured.requests[0].operationId, resume: false },
-    { id: captured.requests[0].operationId, resume: true },
-  ]);
-  await page.evaluate(() => (window as any).fieldsTest.complete());
-  await expect(
-    page.getByText(/已获确认 1 \/ 1 项，已读回核验 1 项，保存命令已确认/),
-  ).toBeVisible();
-  await auditLayout(page, "tasks-populated");
-  {
-    const taskSheet = page.getByRole("dialog", {
-      name: "任务记录",
-      exact: true,
-    });
-    if (await taskSheet.isVisible())
-      await taskSheet
-        .getByRole("button", { name: "完成", exact: true })
-        .click();
-  }
-  await page.getByRole("button", { name: "亮度与描述", exact: true }).click();
-  await expect(
-    page.getByRole("textbox", { name: "模式 1，Voice 键描述", exact: true }),
-  ).toHaveValue("Newer draft");
-  await expect(
-    page.getByRole("button", { name: "写入设置，1", exact: true }),
-  ).toBeEnabled();
+  ).toBe(true);
 });
 
-test("light inspector follows the canvas mode and submits only that description", async ({
+test("old drafts require review and never send unrelated description changes", async ({
+  page,
+}) => {
+  await install(page);
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "ahakey.studio.keymap.v1",
+      JSON.stringify({
+        version: 1,
+        devices: {},
+        tasks: [],
+        settingsTasks: [],
+        settingsDrafts: {
+          x1: {
+            counter: 2,
+            history: [],
+            fields: {
+              brightness: { value: 57, revision: 1, dirty: true },
+              "description:0:1": { value: "Approve", revision: 2, dirty: true },
+            },
+          },
+        },
+      }),
+    ),
+  );
+  await editor(page);
+  await write(page).click();
+  await expect(
+    page.getByRole("dialog", { name: "键盘亮度已变化" }),
+  ).toContainText("75%");
+  await page
+    .getByRole("button", { name: "确认覆盖这次读回值", exact: true })
+    .click();
+  const requests = await page.evaluate(
+    () => (window as any).fieldsTest.state.requests,
+  );
+  expect(requests[0].descriptions).toBeUndefined();
+});
+
+test("unknown baseline only permits explicit legacy override when readback is unsupported", async ({
   page,
 }) => {
   await install(page);
   await page.goto("/");
-  await page.getByRole("tab", { name: "Codex", exact: true }).click();
-  await page.getByRole("button", { name: "灯条与亮度", exact: true }).click();
-  await page
-    .getByRole("textbox", { name: "模式 3，批准键描述", exact: true })
-    .fill("Accept");
+  await page.evaluate(() => (window as any).fieldsTest.legacy());
+  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.getByRole("button", { name: "修改", exact: true }).click();
+  await brightness(page).fill("57");
+  await write(page).click();
+  await expect(
+    page.getByRole("dialog", { name: "旧固件无法读回亮度" }),
+  ).toBeVisible();
   expect(
     await page.evaluate(() => (window as any).fieldsTest.state.requests),
-  ).toHaveLength(0);
-  await page.getByRole("button", { name: "写入设置，1", exact: true }).click();
-  await page.getByRole("button", { name: "确认写入设置", exact: true }).click();
-  const requests = await page.evaluate(
-    () => (window as any).fieldsTest.state.requests,
-  );
-  expect(requests).toHaveLength(1);
-  expect(requests[0].descriptions).toEqual([
-    { mode: 2, index: 1, description: "Accept" },
+  ).toEqual([]);
+  await page.getByRole("button", { name: "确认覆盖亮度", exact: true }).click();
+  expect(
+    (await page.evaluate(() => (window as any).fieldsTest.state.requests))[0]
+      .brightnessBaseline,
+  ).toEqual({ kind: "unverified" });
+});
+
+test("hardware read keeps drafts and disables writes until it finishes; failed reads can retry", async ({
+  page,
+}) => {
+  await install(page, { readable: true });
+  await editor(page);
+  await brightness(page).fill("49");
+  await page
+    .getByRole("button", { name: "从设备完整读取", exact: true })
+    .click();
+  await expect(page.getByText("正在从设备读取，第 1 / 3 次")).toBeVisible();
+  await expect(write(page)).toBeDisabled();
+  await page.reload();
+  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.evaluate(() => (window as any).fieldsTest.finishRead(true));
+  await page.getByRole("button", { name: "重试设备读取", exact: true }).click();
+  expect(
+    await page.evaluate(() => (window as any).fieldsTest.state.readRequests),
+  ).toBe(2);
+  await page.evaluate(() => (window as any).fieldsTest.finishRead());
+  await page.getByRole("button", { name: "修改", exact: true }).click();
+  await expect(brightness(page)).toHaveValue("49");
+  await write(page).click();
+  await expect(
+    page.getByRole("dialog", { name: "键盘亮度已变化" }),
+  ).toContainText("62%");
+});
+
+test("unsupported Runtime retains data and disables the new editor", async ({
+  page,
+}) => {
+  await install(page, { supported: false });
+  await page.goto("/");
+  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await expect(
+    page.getByText("请更新配套 Runtime 后编辑亮度。", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "修改", exact: true }),
+  ).toBeDisabled();
+});
+
+test("paused brightness task resumes by original id and preserves a newer local revision", async ({
+  page,
+}) => {
+  await install(page);
+  await editor(page);
+  await brightness(page).fill("57");
+  await write(page).click();
+  await page.getByRole("button", { name: /^任务记录/ }).click();
+  await page.getByRole("button", { name: "暂停配置写入", exact: true }).click();
+  await page.reload();
+  await page.getByRole("button", { name: /^任务记录/ }).click();
+  const sheet = page.getByRole("dialog", { name: "任务记录", exact: true });
+  await expect(
+    sheet.getByRole("button", { name: "核验并继续配置", exact: true }),
+  ).toBeEnabled();
+  await sheet.getByRole("button", { name: "完成", exact: true }).click();
+  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.getByRole("button", { name: "修改", exact: true }).click();
+  await brightness(page).fill("61");
+  await page.getByRole("button", { name: /^任务记录/ }).click();
+  await page
+    .getByRole("button", { name: "核验并继续配置", exact: true })
+    .click();
+  await page.getByRole("button", { name: "核验并继续", exact: true }).click();
+  await page.evaluate(() => (window as any).fieldsTest.complete());
+  await sheet.getByRole("button", { name: "完成", exact: true }).click();
+  await expect(brightness(page)).toHaveValue("61");
+  const state = await page.evaluate(() => (window as any).fieldsTest.state);
+  expect(state.requests).toHaveLength(1);
+  expect(state.controls).toEqual([
+    { id: state.requests[0].operationId, resume: false },
+    { id: state.requests[0].operationId, resume: true },
   ]);
+  expect(
+    await page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem("ahakey.studio.keymap.v1")!)
+          .settingsDrafts.x1.fields.brightness.dirty,
+    ),
+  ).toBe(true);
 });

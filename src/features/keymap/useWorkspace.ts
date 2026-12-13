@@ -9,12 +9,19 @@ import { describeError, readOperation } from "../../runtime/client";
 import type { ClientView, Operation } from "../../runtime/types";
 import {
   emptyWorkspace,
+  migrateDescriptions,
   markTask,
   reconcileTask,
   unsettledTask,
   type Workspace,
 } from "./model";
 
+import { markLever, reconcileLever, unsettledLever } from "../lever/model";
+import {
+  reconcileScreen,
+  markScreen,
+  unsettledScreen,
+} from "../oled/screenModel";
 const STORAGE_KEY = "ahakey.studio.keymap.v1";
 function load(): { workspace: Workspace; error: string | null } {
   try {
@@ -24,13 +31,17 @@ function load(): { workspace: Workspace; error: string | null } {
     if (value.version !== 1 || !value.devices || !Array.isArray(value.tasks))
       throw new Error("unsupported workspace");
     return {
-      workspace: {
+      workspace: migrateDescriptions({
         ...value,
+        screenDrafts: value.screenDrafts ?? {},
+        screenTasks: value.screenTasks ?? [],
         oledTasks: value.oledTasks ?? [],
         oledDrafts: value.oledDrafts ?? {},
         settingsDrafts: value.settingsDrafts ?? {},
         settingsTasks: value.settingsTasks ?? [],
-      } as Workspace,
+        leverDrafts: value.leverDrafts ?? {},
+        leverTasks: value.leverTasks ?? [],
+      } as Workspace),
       error: null,
     };
   } catch {
@@ -74,8 +85,14 @@ export function useWorkspace(runtime: ClientView) {
   const resolve = useCallback(
     (operation: Operation) => {
       commit((current) =>
-        reconcileSettings(
-          reconcileOled(reconcileTask(current, operation), operation),
+        reconcileLever(
+          reconcileSettings(
+            reconcileScreen(
+              reconcileOled(reconcileTask(current, operation), operation),
+              operation,
+            ),
+            operation,
+          ),
           operation,
         ),
       );
@@ -94,9 +111,19 @@ export function useWorkspace(runtime: ClientView) {
       } catch (error) {
         if (runtimeRef.current.generation !== current.generation) return;
         commit((state) =>
-          markSettings(
-            markOled(
-              markTask(state, id, "uncertain", describeError(error)),
+          markLever(
+            markSettings(
+              markOled(
+                markScreen(
+                  markTask(state, id, "uncertain", describeError(error)),
+                  id,
+                  "uncertain",
+                  describeError(error),
+                ),
+                id,
+                "uncertain",
+                describeError(error),
+              ),
               id,
               "uncertain",
               describeError(error),
@@ -117,8 +144,14 @@ export function useWorkspace(runtime: ClientView) {
       commit((current) =>
         (runtime.inspection?.snapshot.operations ?? []).reduce(
           (state, operation) =>
-            reconcileSettings(
-              reconcileOled(reconcileTask(state, operation), operation),
+            reconcileLever(
+              reconcileSettings(
+                reconcileScreen(
+                  reconcileOled(reconcileTask(state, operation), operation),
+                  operation,
+                ),
+                operation,
+              ),
               operation,
             ),
           current,
@@ -130,8 +163,10 @@ export function useWorkspace(runtime: ClientView) {
     const operations = runtime.inspection?.snapshot.operations ?? [];
     for (const task of [
       ...latest.current.tasks.filter(unsettledTask),
+      ...latest.current.screenTasks.filter(unsettledScreen),
       ...latest.current.oledTasks.filter(unsettledOled),
       ...latest.current.settingsTasks.filter(unsettledSettings),
+      ...latest.current.leverTasks.filter(unsettledLever),
     ]) {
       const id = task.request.operationId;
       const lookup = `${runtime.generation}:${id}`;

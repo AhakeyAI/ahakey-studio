@@ -5,12 +5,17 @@ import type {
   ConfigurationDocument,
   KeymapRequest,
   Operation,
+  KeyValue,
+  AppliedVoiceRoute, VoiceRouteSettings, VoiceRouteEdit,
 } from "../../runtime/types";
 
 export const roles = ["voice", "approve", "reject", "submit"] as const;
 export const roleNames = ["Voice 键", "批准键", "拒绝键", "提交键"];
 export interface DraftKey {
+  voice?: VoiceRouteEdit;
   action: Action | null;
+  description?: string | null;
+  baseline?: KeyValue | null;
   revision: number;
   dirty: boolean;
 }
@@ -22,13 +27,20 @@ export interface DeviceDraft {
 }
 export interface LocalTask {
   request: KeymapRequest;
+  conflict?: Operation["keymapConflict"];
+  voiceConflict?: Operation["voiceConflict"];
+  verification?: "verified" | "acknowledged";
   revisions: Record<string, number>;
   createdAt: string;
   status: string;
   message: string | null;
   reconciled: boolean;
 }
+import type { LeverDraft, LeverTask } from "../lever/model";
+import type { ScreenDraft, ScreenTask } from "../oled/screenModel";
 export interface Workspace {
+  screenDrafts: Record<string, ScreenDraft>;
+  screenTasks: ScreenTask[];
   version: 1;
   devices: Record<string, DeviceDraft>;
   tasks: LocalTask[];
@@ -36,8 +48,12 @@ export interface Workspace {
   oledDrafts: Record<string, OledDraft>;
   settingsDrafts: Record<string, SettingsDraft>;
   settingsTasks: SettingsTask[];
+  leverDrafts: Record<string, LeverDraft>;
+  leverTasks: LeverTask[];
 }
 export const emptyWorkspace = (): Workspace => ({
+  screenDrafts: {},
+  screenTasks: [],
   version: 1,
   devices: {},
   tasks: [],
@@ -45,6 +61,8 @@ export const emptyWorkspace = (): Workspace => ({
   oledDrafts: {},
   settingsDrafts: {},
   settingsTasks: [],
+  leverDrafts: {},
+  leverTasks: [],
 });
 export const emptyDevice = (): DeviceDraft => ({
   keys: {},
@@ -90,16 +108,133 @@ export function editAction(
         counter: next,
         keys: {
           ...device.keys,
-          [keyId(mode, index)]: { action, revision: next, dirty: true },
+          [keyId(mode, index)]: {
+            ...device.keys[keyId(mode, index)],
+            action,
+            revision: next,
+            dirty: true,
+          },
         },
       },
     },
   };
 }
+export function editVoicePreset(workspace: Workspace, deviceId: string, mode: number,
+  baseline: AppliedVoiceRoute | null, settings: VoiceRouteSettings, action: Action): Workspace {
+  const previous = workspace.devices[deviceId]?.keys[keyId(mode, 0)]?.voice;
+  const next = editAction(workspace, deviceId, mode, 0, action);
+  next.devices[deviceId].keys[keyId(mode, 0)].voice = {
+    baseline: structuredClone(previous ? previous.baseline : baseline), settings: structuredClone(settings),
+  };
+  return next;
+}
+
+export function reviewVoiceBaseline(workspace: Workspace, deviceId: string, mode: number, baseline: AppliedVoiceRoute | null): Workspace {
+  const draft = workspace.devices[deviceId]?.keys[keyId(mode, 0)];
+  if (!draft?.voice || !draft.action) return workspace;
+  const next = editAction(workspace, deviceId, mode, 0, draft.action);
+  next.devices[deviceId].keys[keyId(mode, 0)].voice = { ...structuredClone(draft.voice), baseline: structuredClone(baseline) };
+  return next;
+}
+export function observedKey(
+  document: ConfigurationDocument,
+  mode: number,
+  index: number,
+): KeyValue | null {
+  const key = document.readback?.modes
+    .find((m) => m.mode === mode)
+    ?.keys.find((k) => k.role === roles[index]);
+  return key?.action &&
+    key.description !== null &&
+    key.description !== undefined
+    ? { action: structuredClone(key.action), description: key.description }
+    : null;
+}
+export function sameKey(
+  a: KeyValue | null | undefined,
+  b: KeyValue | null | undefined,
+): boolean {
+  return (
+    !!a &&
+    !!b &&
+    sameAction(a.action, b.action) &&
+    a.description === b.description
+  );
+}
+export function editDescription(
+  workspace: Workspace,
+  deviceId: string,
+  mode: number,
+  index: number,
+  description: string,
+): Workspace {
+  const device = workspace.devices[deviceId] ?? emptyDevice();
+  const id = keyId(mode, index),
+    next = device.counter + 1;
+  return {
+    ...workspace,
+    devices: {
+      ...workspace.devices,
+      [deviceId]: {
+        ...device,
+        counter: next,
+        keys: {
+          ...device.keys,
+          [id]: {
+            ...(device.keys[id] ?? { action: null }),
+            description,
+            revision: next,
+            dirty: true,
+          },
+        },
+      },
+    },
+  };
+}
+export function adoptKey(
+  workspace: Workspace,
+  deviceId: string,
+  mode: number,
+  index: number,
+  value: KeyValue,
+): Workspace {
+  const device = workspace.devices[deviceId] ?? emptyDevice(),
+    next = device.counter + 1;
+  return {
+    ...workspace,
+    devices: {
+      ...workspace.devices,
+      [deviceId]: {
+        ...device,
+        counter: next,
+        keys: {
+          ...device.keys,
+          [keyId(mode, index)]: {
+            ...structuredClone(value),
+            baseline: structuredClone(value),
+            revision: next,
+            dirty: false,
+          },
+        },
+      },
+    },
+  };
+}
+export class KeyConflictError extends Error {
+  constructor(public current: KeyValue) {
+    super("键盘当前值已变化");
+  }
+}
+export class KeyBaselineRequired extends Error {
+  constructor() {
+    super("尚未核对按键当前值，请读取或确认旧固件覆盖。");
+  }
+}
 export function refreshDevice(
   workspace: Workspace,
   document: ConfigurationDocument,
   now: string,
+  editingKey?: string,
 ): Workspace {
   // A full read temporarily invalidates the cache. Keep the displayed baseline
   // until the result arrives, and always preserve edits made while it was reading.
@@ -111,10 +246,32 @@ export function refreshDevice(
     for (let index = 0; index < 4; index++) {
       const id = keyId(mode, index);
       const current = keys[id];
-      if (current?.dirty) continue;
       const action = observedAction(document, mode, index);
-      if (current && sameAction(current.action, action)) continue;
-      keys[id] = { action, revision: ++counter, dirty: false };
+      if (current && (current.dirty || id === editingKey)) {
+        if (!current.action && action)
+          keys[id] = { ...current, action, revision: ++counter };
+        continue;
+      }
+      const baseline = observedKey(document, mode, index);
+      const description =
+        (document.readback?.modes ?? document.configuration?.modes)
+          ?.find((m) => m.mode === mode)
+          ?.keys.find((k) => k.role === roles[index])?.description ?? null;
+      if (
+        current &&
+        sameAction(current.action, action) &&
+        current.description === description &&
+        (sameKey(current.baseline, baseline) ||
+          (!current.baseline && !baseline))
+      )
+        continue;
+      keys[id] = {
+        action,
+        description,
+        baseline,
+        revision: ++counter,
+        dirty: false,
+      };
     }
   if (counter === device.counter) return workspace;
   return {
@@ -151,6 +308,13 @@ export function restoreDraft(
   };
 }
 export function validateAction(action: Action): string | null {
+  if (
+    action.type === "consumer" &&
+    (!Number.isInteger(action.usage) ||
+      action.usage < 1 ||
+      action.usage > 0x3ff)
+  )
+    return "系统听写动作无效，请重新读取或选择。";
   const keyValid = (key: number) =>
     Number.isInteger(key) && key >= 0 && key <= 255;
   if (action.type === "shortcut" && !keyValid(action.keyCode))
@@ -182,19 +346,53 @@ export function prepareTask(
   mode: number,
   operationId: string,
   now: string,
+  selectedIndex: number,
+  review?: { current?: KeyValue; legacyConfirmed?: boolean },
 ): LocalTask {
   const device = workspace.devices[document.deviceId] ?? emptyDevice();
-  const keys: KeymapRequest["keys"] = [];
-  const revisions: Record<string, number> = {};
-  for (let index = 0; index < 4; index++) {
-    const draft = device.keys[keyId(mode, index)];
-    if (!draft?.dirty || !draft.action) continue;
-    const error = validateAction(draft.action);
-    if (error) throw new Error(error);
-    keys.push({ index, action: structuredClone(draft.action) });
-    revisions[keyId(mode, index)] = draft.revision;
+  if (
+    !Number.isInteger(selectedIndex) ||
+    selectedIndex < 0 ||
+    selectedIndex > 3
+  )
+    throw new Error("请选择一个按键。");
+  const id = keyId(mode, selectedIndex);
+  const draft = device.keys[id];
+  if (!draft?.dirty || !draft.action)
+    throw new Error("当前按键没有待写入的修改。");
+  if (draft.action.type === "consumer" && selectedIndex !== 0)
+    throw new Error("系统听写只能配置在 Voice 键。");
+  const error = validateAction(draft.action);
+  if (error) throw new Error(error);
+  const current = observedKey(document, mode, selectedIndex);
+  const baseline = review?.current ?? draft.baseline;
+  if (current && !review?.current && !sameKey(current, baseline))
+    throw new KeyConflictError(current);
+  if (!baseline && !review?.legacyConfirmed) throw new KeyBaselineRequired();
+  const description = draft.description ?? "";
+  if (
+    description.length > 20 ||
+    !/^[\x20-\x7E]*$/.test(description) ||
+    description.endsWith(" ")
+  )
+    throw new Error("描述最多 20 个英文、数字或符号，末尾不能有空格。");
+  const keys: KeymapRequest["keys"] = [
+    {
+      index: selectedIndex,
+      action: structuredClone(draft.action),
+      description,
+      baseline: baseline
+        ? { kind: "observed", ...structuredClone(baseline) }
+        : { kind: "unverified" },
+    },
+  ];
+  if (draft.voice) {
+    const threshold = draft.voice.settings.policy.longPressThresholdMs;
+    if (selectedIndex !== 0 || !Number.isInteger(threshold) || threshold < 200 || threshold > 2000)
+      throw new Error("语音长按阈值应为 200–2000 毫秒。");
+    if (!baseline) throw new KeyBaselineRequired();
   }
-  if (!keys.length) throw new Error("当前模式没有待写入的键位。");
+  const revisions = { [id]: draft.revision };
   return {
     request: {
       operationId,
@@ -202,6 +400,7 @@ export function prepareTask(
       baseToken: document.baseToken,
       mode,
       keys,
+      ...(draft.voice ? { voice: structuredClone(draft.voice) } : {}),
     },
     revisions,
     createdAt: now,
@@ -259,10 +458,35 @@ export function reconcileTask(
     operation.errorCode,
   );
   if (!terminal) return updated;
+  const progress = operation.configurationProgress;
+  const verified =
+    !!progress &&
+    progress.saveAcknowledged &&
+    progress.fieldsTotal > 0 &&
+    progress.fieldsTotal === progress.fieldsVerified;
+  updated = {
+    ...updated,
+    tasks: updated.tasks.map((item) =>
+      item.request.operationId === operation.operationId
+        ? {
+            ...item,
+            conflict: operation.keymapConflict,
+            voiceConflict: operation.voiceConflict,
+            verification:
+              operation.status === "completed"
+                ? verified
+                  ? "verified"
+                  : "acknowledged"
+                : undefined,
+          }
+        : item,
+    ),
+  };
   const device = updated.devices[operation.deviceId];
   if (
     operation.status === "completed" &&
     operation.effect === "complete" &&
+    verified &&
     device
   ) {
     const keys = { ...device.keys };
@@ -273,9 +497,23 @@ export function reconcileTask(
       if (
         current &&
         current.revision === task.revisions[id] &&
-        sameAction(current.action, submitted.action)
+        sameAction(current.action, submitted.action) &&
+        (submitted.description === undefined ||
+          (current.description ?? "") === submitted.description)
       )
-        keys[id] = { ...current, dirty: false };
+        keys[id] = {
+          ...current,
+          dirty: false,
+          voice: undefined,
+          description: submitted.description ?? current.description,
+          baseline:
+            submitted.description !== undefined
+              ? {
+                  action: structuredClone(submitted.action),
+                  description: submitted.description,
+                }
+              : null,
+        };
     }
     updated = {
       ...updated,
@@ -298,4 +536,36 @@ export function unsettledTask(task: LocalTask): boolean {
   return ["pending", "accepted", "running", "uncertain", "paused"].includes(
     task.status,
   );
+}
+
+// One-time migration of old settings descriptions into their actual key editor.
+// Original field values remain in the settings record; unknown baselines stay unknown.
+export function migrateDescriptions(workspace: Workspace): Workspace {
+  let next = workspace;
+  for (const [deviceId, settings] of Object.entries(workspace.settingsDrafts)) {
+    for (const [id, field] of Object.entries(settings.fields)) {
+      if (
+        !/^description:[0-3]:[0-3]$/.test(id) ||
+        !field.dirty ||
+        typeof field.value !== "string"
+      )
+        continue;
+      const [, mode, index] = id.split(":").map(Number);
+      next = editDescription(next, deviceId, mode, index, field.value);
+      next = {
+        ...next,
+        settingsDrafts: {
+          ...next.settingsDrafts,
+          [deviceId]: {
+            ...next.settingsDrafts[deviceId],
+            fields: {
+              ...next.settingsDrafts[deviceId].fields,
+              [id]: { ...field, dirty: false },
+            },
+          },
+        },
+      };
+    }
+  }
+  return next;
 }

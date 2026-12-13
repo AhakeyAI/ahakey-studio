@@ -1,3 +1,4 @@
+import { reconcileScreen, markScreen } from "../oled/screenModel";
 import { markTask, reconcileTask } from "../keymap/model";
 import { markSettings, reconcileSettings } from "../settings/model";
 import { useRef, useState } from "react";
@@ -35,7 +36,10 @@ export function useOperationControl(
       if (live.current.generation === generation)
         controller.commit((current) =>
           reconcileSettings(
-            reconcileTask(reconcileOled(current, result), result),
+            reconcileScreen(
+              reconcileTask(reconcileOled(current, result), result),
+              result,
+            ),
             result,
           ),
         );
@@ -48,7 +52,12 @@ export function useOperationControl(
           controller.commit((current) =>
             markSettings(
               markTask(
-                markOled(current, id, "uncertain", problem.message),
+                markScreen(
+                  markOled(current, id, "uncertain", problem.message),
+                  id,
+                  "uncertain",
+                  problem.message,
+                ),
                 id,
                 "uncertain",
                 problem.message,

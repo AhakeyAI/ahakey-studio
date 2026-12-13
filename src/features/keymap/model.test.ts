@@ -46,14 +46,54 @@ const completed: Operation = {
   effect: "complete",
   progress: 1,
   errorCode: null,
+  configurationProgress: {
+    fieldsTotal: 2,
+    fieldsAcknowledged: 2,
+    fieldsVerified: 2,
+    saveAcknowledged: true,
+    phase: "complete",
+  },
 };
 
 function pending() {
-  const draft = editAction(emptyWorkspace(), "x1-test", 0, 0, shortcut(5));
-  const task = prepareTask(draft, document, 0, "task-a", "2026-10-22");
+  const draft = editAction(
+    refreshDevice(emptyWorkspace(), document, "now"),
+    "x1-test",
+    0,
+    0,
+    shortcut(5),
+  );
+  const task = prepareTask(draft, document, 0, "task-a", "2026-10-22", 0);
   return retainTask(draft, task);
 }
 describe("keymap revisions and durable task identity", () => {
+  it("submits the selected key and preserves other key, mode and device drafts", () => {
+    let state = editAction(emptyWorkspace(), "x1-test", 0, 0, shortcut(5));
+    state = editAction(state, "x1-test", 0, 1, shortcut(6));
+    state = editAction(state, "x1-test", 1, 1, shortcut(7));
+    state = editAction(state, "other-device", 0, 1, shortcut(8));
+    const task = prepareTask(state, document, 0, "task-a", "now", 1, {
+      legacyConfirmed: true,
+    });
+    expect(task.request.keys).toMatchObject([
+      {
+        index: 1,
+        action: shortcut(6),
+        description: "",
+        baseline: { kind: "unverified" },
+      },
+    ]);
+    expect(Object.keys(task.revisions)).toEqual(["0:1"]);
+    const next = reconcileTask(retainTask(state, task), completed);
+    expect(next.devices["x1-test"].keys["0:1"].dirty).toBe(false);
+    expect(next.devices["x1-test"].keys["0:0"].dirty).toBe(true);
+    expect(next.devices["x1-test"].keys["1:1"].dirty).toBe(true);
+    expect(next.devices["other-device"].keys["0:1"].dirty).toBe(true);
+  });
+  it("does not submit another dirty key when the selected key is clean", () => {
+    const state = editAction(emptyWorkspace(), "x1-test", 0, 0, shortcut(5));
+    expect(() => prepareTask(state, document, 0, "task-a", "now", 1)).toThrow();
+  });
   it("keeps unobserved keys unknown when syncing a partial read", () => {
     const next = refreshDevice(emptyWorkspace(), document, "now");
     expect(next.devices["x1-test"].keys[keyId(0, 0)].action).toEqual(
@@ -66,7 +106,7 @@ describe("keymap revisions and durable task identity", () => {
   it("freezes only changed keys and does not mutate the request when editing continues", () => {
     const frozen = pending();
     const edited = editAction(frozen, "x1-test", 0, 0, shortcut(6));
-    expect(edited.tasks[0].request.keys).toEqual([
+    expect(edited.tasks[0].request.keys).toMatchObject([
       { index: 0, action: shortcut(5) },
     ]);
     expect(edited.tasks[0].request.baseToken).toBe("base-a");

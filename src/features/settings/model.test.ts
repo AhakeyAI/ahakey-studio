@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { emptyWorkspace } from "../keymap/model";
 import type { ConfigurationDocument, Operation } from "../../runtime/types";
 import {
+  beginBrightness,
+  BrightnessChanged,
+  prepareBrightness,
   editField,
   observedFields,
   prepareSettings,
@@ -28,6 +31,13 @@ const done: Operation = {
   effect: "complete",
   progress: 1,
   errorCode: null,
+  configurationProgress: {
+    fieldsTotal: 1,
+    fieldsAcknowledged: 1,
+    fieldsVerified: 1,
+    phase: "complete",
+    saveAcknowledged: true,
+  },
 };
 describe("field drafts and scoped operations", () => {
   it("preserves unknown descriptions and archives drafts before an explicit sync", () => {
@@ -116,4 +126,108 @@ describe("field drafts and scoped operations", () => {
     expect(result.brightness).toBe(75);
     expect(result["description:0:0"]).toBeNull();
   });
+});
+
+it("brightness refresh and restore never replace or resurrect description drafts", () => {
+  let state = editField(
+    emptyWorkspace(),
+    "x1",
+    "description:0:1",
+    "Old description",
+  );
+  state = editField(state, "x1", "brightness", 57);
+  const refreshed = syncSettings(state, document, "now", ["brightness"]);
+  expect(refreshed.settingsDrafts.x1.fields["description:0:1"]).toEqual(
+    state.settingsDrafts.x1.fields["description:0:1"],
+  );
+  const newer = editField(
+    refreshed,
+    "x1",
+    "description:0:1",
+    "New description",
+  );
+  const restored = restoreSettings(newer, "x1", ["brightness"]);
+  expect(restored.settingsDrafts.x1.fields.brightness.value).toBe(57);
+  expect(restored.settingsDrafts.x1.fields["description:0:1"]).toEqual(
+    newer.settingsDrafts.x1.fields["description:0:1"],
+  );
+});
+
+// A successful legacy write only acknowledges bytes, not the stored value.
+it("keeps brightness dirty after ACK-only completion", () => {
+  let state = syncSettings(emptyWorkspace(), document, "now", ["brightness"]);
+  state = editField(state, "x1", "brightness", 57);
+  const task = prepareSettings(state, document, "task", "now", ["brightness"]);
+  state = { ...state, settingsTasks: [task] };
+  const result = reconcileSettings(state, {
+    ...done,
+    configurationProgress: {
+      phase: "completed",
+      fieldsTotal: 1,
+      fieldsAcknowledged: 1,
+      fieldsVerified: 0,
+      saveAcknowledged: true,
+    },
+  });
+  expect(result.settingsDrafts.x1.fields.brightness.dirty).toBe(true);
+});
+
+it("preserves a frozen brightness baseline across refresh, reload and reviewed overwrite", () => {
+  let state = beginBrightness(emptyWorkspace(), document);
+  state = editField(state, "x1", "brightness", 57);
+  const changed = {
+    ...document,
+    readback: { device: { brightnessPercent: 42 }, modes: [] },
+  };
+  state = beginBrightness(JSON.parse(JSON.stringify(state)), changed);
+  expect(state.settingsDrafts.x1.fields.brightness.baseline).toBe(75);
+  expect(() => prepareBrightness(state, changed, "new", "now")).toThrow(
+    BrightnessChanged,
+  );
+  const reviewed = prepareBrightness(state, changed, "reviewed", "now", {
+    current: 42,
+  });
+  expect(reviewed.request.brightnessBaseline).toEqual({
+    kind: "observed",
+    value: 42,
+  });
+  expect(() =>
+    prepareBrightness(state, document, "changed-again", "now", { current: 42 }),
+  ).toThrow(BrightnessChanged);
+});
+it("does not grant an old draft a new baseline and requires explicit legacy confirmation", () => {
+  const state = editField(emptyWorkspace(), "x1", "brightness", 57);
+  expect(() => prepareBrightness(state, document, "new", "now")).toThrow(
+    BrightnessChanged,
+  );
+  const legacy = { ...document, readback: undefined };
+  expect(() => prepareBrightness(state, legacy, "new", "now")).toThrow();
+  expect(
+    prepareBrightness(state, legacy, "legacy", "now", { legacyConfirmed: true })
+      .request.brightnessBaseline,
+  ).toEqual({ kind: "unverified" });
+});
+it("keeps newer brightness drafts and rejects incomplete verification", () => {
+  let state = editField(
+    beginBrightness(emptyWorkspace(), document),
+    "x1",
+    "brightness",
+    57,
+  );
+  const task = prepareBrightness(state, document, "task", "now");
+  state = { ...state, settingsTasks: [task] };
+  for (const progress of [
+    undefined,
+    { ...done.configurationProgress!, saveAcknowledged: false },
+    { ...done.configurationProgress!, fieldsTotal: 2 },
+  ]) {
+    expect(
+      reconcileSettings(state, { ...done, configurationProgress: progress })
+        .settingsDrafts.x1.fields.brightness.dirty,
+    ).toBe(true);
+  }
+  state = editField(state, "x1", "brightness", 61);
+  expect(
+    reconcileSettings(state, done).settingsDrafts.x1.fields.brightness,
+  ).toMatchObject({ value: 61, dirty: true, baseline: 75 });
 });

@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { SettingsPanel } from "./features/settings/SettingsPanel";
+import {
+  DeviceDiscovery,
+  DevicePicker,
+} from "./features/system/DeviceDiscovery";
+import { DeviceFacts } from "./features/system/DeviceFacts";
 import { SystemPanel } from "./features/system/SystemPanel";
 import { OperationDialog } from "./features/tasks/OperationDialog";
 import { ServicePanel } from "./components/ServicePanel";
@@ -11,6 +16,7 @@ import { Tasks } from "./features/tasks/TaskList";
 import {
   KeyboardCanvas,
   leverLabel,
+  leverPositionLabel,
   modeNames,
   type CanvasPart,
 } from "./features/workspace/KeyboardCanvas";
@@ -59,18 +65,24 @@ const partIcons: Record<CanvasPart, IconName> = {
   keymap: "keyboard",
   settings: "light",
   oled: "screen",
+  lever: "settings",
 };
 
 function DeviceDetails({
   device,
   runtime,
+  selectedId,
+  onSelect,
 }: {
   device?: Device;
   runtime: ClientView;
+  selectedId: string;
+  onSelect: (id: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const online = runtime.status === "connected";
+  const ready = online && device?.connectionState === "ready";
   const running = runtime.inspection?.snapshot.operations.some(
     (op) =>
       op.deviceId === device?.deviceId &&
@@ -94,6 +106,13 @@ function DeviceDetails({
   }
   return (
     <>
+      <DevicePicker
+        devices={runtime.inspection?.snapshot.devices ?? []}
+        selectedId={selectedId}
+        onSelect={onSelect}
+        label="选择键盘"
+      />
+      <DeviceDiscovery runtime={runtime} />
       <section className="system-card">
         <div className="section-heading">
           <h2>{device?.name ?? "等待键盘连接"}</h2>
@@ -109,7 +128,7 @@ function DeviceDetails({
           <div>
             <dt>电量</dt>
             <dd>
-              {online && device?.batteryPercent != null
+              {ready && device?.batteryPercent != null
                 ? `${device.batteryPercent}%`
                 : "未知"}
             </dd>
@@ -117,20 +136,29 @@ function DeviceDetails({
           <div>
             <dt>键盘当前模式</dt>
             <dd>
-              {online && device?.workMode != null
+              {ready && device?.workMode != null
                 ? `${modeNames[device.workMode] ?? "模式"}，Mode ${device.workMode + 1}`
                 : "未知"}
             </dd>
           </div>
           <div>
-            <dt>拨杆</dt>
-            <dd>{leverLabel(online ? device?.lever : null)}</dd>
+            <dt>拨杆位置</dt>
+            <dd>{leverPositionLabel(ready ? device?.leverPosition : null)}</dd>
+          </div>
+          <div>
+            <dt>当前绑定</dt>
+            <dd>
+              {leverLabel(
+                ready && device?.information?.lever ? device.lever : null,
+              )}
+            </dd>
           </div>
           <div>
             <dt>Runtime</dt>
             <dd>{online ? runtime.inspection?.runtimeVersion : "未连接"}</dd>
           </div>
         </dl>
+        <DeviceFacts information={ready ? device?.information : null} />
         {device ? (
           <details className="secondary-details">
             <summary>设备标识</summary>
@@ -168,7 +196,13 @@ export default function App() {
   const [part, setPart] = useState<CanvasPart>("keymap");
   const [mode, setMode] = useState(0);
   const [selectedKey, setSelectedKey] = useState(0);
-  const [selectedId, setSelectedId] = useState("");
+  const [selectedId, setSelectedId] = useState(() => {
+    try {
+      return localStorage.getItem("ahakey.studio.selected-device.v1") ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [sheet, setSheet] = useState<Sheet | null>(() =>
     needsSetup() ? "welcome" : null,
   );
@@ -189,8 +223,20 @@ export default function App() {
   const controller = useWorkspace(runtime);
   const devices = runtime.inspection?.snapshot.devices ?? [];
   const operations = runtime.inspection?.snapshot.operations ?? [];
-  const device =
-    devices.find((item) => item.deviceId === selectedId) ?? devices[0];
+  const device = selectedId
+    ? devices.find((item) => item.deviceId === selectedId)
+    : devices[0];
+  function selectDevice(id: string) {
+    setSelectedId(id);
+    try {
+      localStorage.setItem("ahakey.studio.selected-device.v1", id);
+    } catch {
+      setError("已切换键盘，但无法记住这次选择，请检查本地存储空间。");
+    }
+  }
+  useEffect(() => {
+    if (!selectedId && device) selectDevice(device.deviceId);
+  }, [selectedId, device?.deviceId]);
   const online = runtime.status === "connected";
   const ready = online && device?.connectionState === "ready";
   const deviceId = device?.deviceId;
@@ -215,7 +261,11 @@ export default function App() {
     ).filter((key) => key.dirty).length +
     Object.values(
       controller.workspace.settingsDrafts[device?.deviceId ?? ""]?.fields ?? {},
-    ).filter((field) => field.dirty).length;
+    ).filter((field) => field.dirty).length +
+    (controller.workspace.leverDrafts[device?.deviceId ?? ""]?.dirty ? 1 : 0) +
+    Object.values(
+      controller.workspace.screenDrafts[device?.deviceId ?? ""]?.slots ?? {},
+    ).filter((slot) => slot.dirty).length;
   const pending = operations.filter((op) =>
     ["accepted", "running"].includes(op.status),
   ).length;
@@ -223,8 +273,10 @@ export default function App() {
     part === "keymap"
       ? `Key ${selectedKey + 1}`
       : part === "settings"
-        ? "灯条与按键描述"
-        : "LCD 屏幕";
+        ? "灯条亮度"
+        : part === "lever"
+          ? "实体拨杆"
+          : "LCD 屏幕";
   function openSheet(next: Sheet) {
     if (menu.current) menu.current.open = false;
     setSheet(next);
@@ -247,7 +299,11 @@ export default function App() {
   return (
     <div className="studio-shell">
       {macDesktop && (
-        <div className="studio-titlebar" data-tauri-drag-region aria-hidden="true" />
+        <div
+          className="studio-titlebar"
+          data-tauri-drag-region
+          aria-hidden="true"
+        />
       )}
       <header className="studio-toolbar">
         <button
@@ -275,7 +331,7 @@ export default function App() {
           <div className="toolbar-metric">
             <small>电量</small>
             <strong>
-              {online && device?.batteryPercent != null
+              {ready && device?.batteryPercent != null
                 ? `${device.batteryPercent}%`
                 : "—"}
             </strong>
@@ -285,7 +341,13 @@ export default function App() {
             onClick={() => openSheet("device")}
           >
             <small>拨杆</small>
-            <strong>{leverLabel(online ? device?.lever : null)}</strong>
+            <strong
+              title={leverLabel(
+                ready && device?.information?.lever ? device.lever : null,
+              )}
+            >
+              {leverPositionLabel(ready ? device?.leverPosition : null)}
+            </strong>
           </button>
         </div>
         <div className="toolbar-spacer" />
@@ -412,7 +474,9 @@ export default function App() {
             <div>
               <h2>{title}</h2>
               <p>
-                {modeNames[mode]}，Mode {mode + 1}
+                {part === "lever" || part === "settings"
+                  ? "全局设置 · 所有模式"
+                  : `${modeNames[mode]}，Mode ${mode + 1}`}
               </p>
             </div>
             <button
@@ -424,26 +488,16 @@ export default function App() {
             </button>
           </div>
           <div className="inspector-scroll">
+            <DevicePicker
+              devices={devices}
+              selectedId={selectedId || device?.deviceId || ""}
+              onSelect={selectDevice}
+            />
             {device ? (
               <>
-                {devices.length > 1 ? (
-                  <label className="device-picker">
-                    目标设备
-                    <select
-                      value={device.deviceId}
-                      onChange={(event) => setSelectedId(event.target.value)}
-                    >
-                      {devices.map((item) => (
-                        <option key={item.deviceId} value={item.deviceId}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
                 {part === "keymap" ? (
                   <KeymapPanel
-                    key={device.deviceId}
+                    key={`${device.deviceId}:${mode}:${selectedKey}`}
                     device={device}
                     runtime={runtime}
                     controller={controller}
@@ -452,7 +506,7 @@ export default function App() {
                 ) : null}
                 {part === "settings" ? (
                   <SettingsPanel
-                    key={device.deviceId}
+                    key={`${device.deviceId}:${mode}`}
                     device={device}
                     runtime={runtime}
                     controller={controller}
@@ -475,7 +529,7 @@ export default function App() {
                 <span className="empty-icon">
                   <StudioIcon name="keyboard" size={36} />
                 </span>
-                <h3>连接你的 AhaKey</h3>
+                <h3>{selectedId ? "等待所选键盘" : "连接你的 AhaKey"}</h3>
                 <p>开启键盘与蓝牙，等待连接。</p>
                 <button
                   className="primary-button"
@@ -497,7 +551,9 @@ export default function App() {
       <footer className="studio-statusbar">
         <span className="selection-status">
           <StudioIcon name={partIcons[part]} size={16} />
-          {title}，Mode {mode + 1}
+          {part === "lever" || part === "settings"
+            ? `${title}，全局`
+            : `${title}，Mode ${mode + 1}`}
         </span>
         <span className={dirty ? "unsaved-status" : ""}>
           未写入 <b>{dirty}</b>
@@ -530,7 +586,13 @@ export default function App() {
           }
         >
           {sheet === "device" ? (
-            <DeviceDetails device={device} runtime={runtime} />
+            <DeviceDetails
+              key={`${runtime.generation}:${device?.deviceId}`}
+              device={device}
+              runtime={runtime}
+              selectedId={selectedId}
+              onSelect={selectDevice}
+            />
           ) : null}
           {sheet === "system" ? <SystemPanel runtime={runtime} /> : null}
           {sheet === "tasks" ? (

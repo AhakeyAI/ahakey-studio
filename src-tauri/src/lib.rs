@@ -167,6 +167,34 @@ async fn runtime_configuration(
 }
 
 #[tauri::command]
+async fn runtime_edit_lever(
+    generation: u64,
+    request: Value,
+    bridge: State<'_, RuntimeBridge>,
+) -> Result<Value, ClientError> {
+    bridge.client.edit_lever(generation, request).await
+}
+#[tauri::command]
+async fn runtime_lever(
+    generation: u64,
+    device_id: String,
+    bridge: State<'_, RuntimeBridge>,
+) -> Result<Value, ClientError> {
+    bridge.client.lever(generation, device_id).await
+}
+#[tauri::command]
+async fn runtime_read_component(
+    generation: u64,
+    device_id: String,
+    target: runtime_session::ReadTarget,
+    bridge: State<'_, RuntimeBridge>,
+) -> Result<Value, ClientError> {
+    bridge
+        .client
+        .read_component(generation, device_id, target)
+        .await
+}
+#[tauri::command]
 async fn runtime_read_configuration(
     generation: u64,
     device_id: String,
@@ -177,6 +205,15 @@ async fn runtime_read_configuration(
         .read_configuration(generation, device_id)
         .await
 }
+#[tauri::command]
+async fn runtime_edit_brightness(
+    generation: u64,
+    request: runtime_session::ConfigurationPatch,
+    bridge: State<'_, RuntimeBridge>,
+) -> Result<Value, ClientError> {
+    bridge.client.edit_brightness(generation, request).await
+}
+
 #[tauri::command]
 async fn runtime_patch_configuration(
     generation: u64,
@@ -205,6 +242,13 @@ async fn runtime_operation(
 }
 
 #[tauri::command]
+async fn runtime_scan_devices(
+    generation: u64,
+    bridge: State<'_, RuntimeBridge>,
+) -> Result<Value, ClientError> {
+    bridge.client.scan_devices(generation).await
+}
+#[tauri::command]
 async fn runtime_device_connection(
     generation: u64,
     device_id: String,
@@ -231,6 +275,26 @@ async fn runtime_oled(
     bridge: State<'_, RuntimeBridge>,
 ) -> Result<Value, ClientError> {
     bridge.client.oled(generation, device_id).await
+}
+#[tauri::command]
+async fn runtime_edit_oled(
+    generation: u64,
+    request: Value,
+    bridge: State<'_, RuntimeBridge>,
+) -> Result<Value, ClientError> {
+    bridge.client.edit_oled(generation, request).await
+}
+#[tauri::command]
+async fn runtime_limit_resource(
+    generation: u64,
+    resource_id: String,
+    max_frames: u16,
+    bridge: State<'_, RuntimeBridge>,
+) -> Result<Value, ClientError> {
+    bridge
+        .client
+        .limit_resource(generation, resource_id, max_frames)
+        .await
 }
 #[tauri::command]
 async fn runtime_upload_oled(
@@ -306,6 +370,7 @@ async fn system_open_settings(pane: system::SettingsPane) -> Result<(), ClientEr
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             #[cfg(desktop)]
             tray::install(app.handle())?;
@@ -366,13 +431,20 @@ pub fn run() {
             runtime_hook_config,
             tool_integration,
             runtime_read_configuration,
+            runtime_read_component,
+            runtime_lever,
+            runtime_edit_lever,
             runtime_keymap,
             runtime_patch_configuration,
+            runtime_edit_brightness,
             runtime_operation,
             runtime_device_connection,
+            runtime_scan_devices,
             runtime_prepare_resource,
             runtime_oled,
             runtime_upload_oled,
+            runtime_edit_oled,
+            runtime_limit_resource,
             runtime_control_operation,
             runtime_service_status,
             runtime_service_start,

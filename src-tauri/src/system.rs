@@ -10,10 +10,14 @@ pub enum SettingsPane {
     Microphone,
     SpeechRecognition,
     Accessibility,
+    Dictation,
+    Siri,
 }
 impl SettingsPane {
     fn url(&self) -> &'static str {
         match self {
+            Self::Dictation => "x-apple.systempreferences:com.apple.Keyboard-Settings.extension",
+            Self::Siri => "x-apple.systempreferences:com.apple.Siri-Settings.extension",
             Self::Bluetooth => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth"
             }
@@ -73,5 +77,12 @@ mod tests {
         }
         let pane: SettingsPane = serde_json::from_str("\"inputMonitoring\"").unwrap();
         assert!(pane.url().ends_with("?Privacy_ListenEvent"));
+        for (name, suffix) in [
+            ("dictation", "com.apple.Keyboard-Settings.extension"),
+            ("siri", "com.apple.Siri-Settings.extension"),
+        ] {
+            let pane: SettingsPane = serde_json::from_value(serde_json::json!(name)).unwrap();
+            assert_eq!(pane.url(), format!("x-apple.systempreferences:{suffix}"));
+        }
     }
 }

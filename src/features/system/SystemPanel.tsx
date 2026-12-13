@@ -1,3 +1,4 @@
+import { DeviceDiscovery } from "./DeviceDiscovery";
 import { InputSettings } from "./InputSettings";
 import { ServicePanel } from "../../components/ServicePanel";
 import { useState } from "react";
@@ -63,6 +64,7 @@ export function SystemPanel({ runtime }: { runtime: ClientView }) {
           {busy === "bluetooth" ? "正在打开…" : "打开蓝牙权限"}
         </button>
       </div>
+      <DeviceDiscovery runtime={runtime} />
       <div className="system-card" role="region" aria-label="输入监控状态">
         <div className="section-heading">
           <h2>输入监控</h2>
@@ -108,7 +110,7 @@ export function SystemPanel({ runtime }: { runtime: ClientView }) {
       </div>
       <ServicePanel />
       {opened ? (
-        <p className="inline-notice" role="status">
+        <p className="inline-notice" role="status" aria-label="权限设置状态">
           已打开系统设置，等待权限状态更新。
         </p>
       ) : null}

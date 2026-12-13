@@ -1,3 +1,5 @@
+import type { ScreenTask } from "../oled/screenModel";
+import type { LeverTask } from "../lever/model";
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import {
@@ -26,20 +28,24 @@ function TaskRow({
   operation,
   keymap,
   oled,
+  screen,
   settings,
+  lever,
   runtime,
   controller,
 }: {
   operation?: Operation;
   keymap?: LocalTask;
   oled?: OledTask;
+  screen?: ScreenTask;
   settings?: SettingsTask;
+  lever?: LeverTask;
   runtime: ClientView;
   controller: WorkspaceController;
 }) {
   const [confirmResume, setConfirmResume] = useState(false);
   const configuration = operation?.configurationProgress;
-  const local = keymap ?? oled ?? settings;
+  const local = keymap ?? oled ?? screen ?? settings ?? lever;
   const id = operation?.operationId ?? local!.request.operationId;
   const { busy, error, query, control } = useOperationControl(
     id,
@@ -59,17 +65,25 @@ function TaskRow({
   return (
     <li className="operation-row">
       <div className="operation-heading">
-        <strong>{statuses[status] ?? status}</strong>
+        <strong>
+          {screen && status === "completed" && !screen.verified
+            ? "待核对"
+            : (statuses[status] ?? status)}
+        </strong>
         <span className="operation-device">
           {keymap
             ? `模式 ${keymap.request.mode + 1}，${keymap.request.keys.map((key) => roleNames[key.index]).join("、")}`
             : oled
               ? `屏幕，${targetLabel(oled.request.target)}`
-              : settings
-                ? Object.keys(submittedFields(settings.request))
-                    .map(fieldLabel)
-                    .join("、")
-                : deviceId}
+              : screen
+                ? `屏幕，${screen.receipts.length} / ${screen.request.items.length} 个画面已确认`
+                : settings
+                  ? Object.keys(submittedFields(settings.request))
+                      .map(fieldLabel)
+                      .join("、")
+                  : lever
+                    ? "实体拨杆，两档绑定"
+                    : deviceId}
         </span>
         {local &&
         ["pending", "uncertain", "accepted", "running", "paused"].includes(
@@ -83,16 +97,17 @@ function TaskRow({
             查询结果
           </button>
         ) : null}
-        {(oled || configuration) && ["accepted", "running"].includes(status) ? (
+        {(oled || screen || configuration) &&
+        ["accepted", "running"].includes(status) ? (
           <button
             className="secondary-button"
             disabled={!online || busy}
             onClick={() => void control(false)}
           >
-            {busy ? "处理中…" : oled ? "暂停上传" : "暂停配置写入"}
+            {busy ? "处理中…" : oled || screen ? "暂停上传" : "暂停配置写入"}
           </button>
         ) : null}
-        {(oled || configuration) && status === "paused" ? (
+        {(oled || screen || configuration) && status === "paused" ? (
           <button
             className="secondary-button"
             disabled={!online || !ready || busy || !!controller.storageError}
@@ -100,7 +115,7 @@ function TaskRow({
               configuration ? setConfirmResume(true) : void control(true)
             }
           >
-            {busy ? "处理中…" : oled ? "继续上传" : "核验并继续配置"}
+            {busy ? "处理中…" : oled || screen ? "继续上传" : "核验并继续配置"}
           </button>
         ) : null}
       </div>
@@ -169,7 +184,13 @@ function TaskRow({
         <p className="warning-text">
           {(
             {
+              CAPABILITY_UNVERIFIED:
+                "尚未核对当前连接的 Voice 路由，请重新读取设备设置。",
               CONFIGURATION_PAUSED: "已在完整字段写入后暂停。",
+              LEVER_CONFLICT: "拨杆绑定已变化，请核对键盘当前值。",
+              LEVER_READBACK_MISMATCH:
+                "写入已应答，但拨杆绑定读回不一致，草稿已保留。",
+              CONNECTION_CHANGED: "设备连接已变化，请重新读取并核对。",
               CONFIGURATION_CONFLICT:
                 "设备中有其他修改。请先读取并核对，再创建新的修改任务。",
               CONFIGURATION_UNVERIFIABLE:
@@ -206,17 +227,26 @@ export function Tasks({
     (task) =>
       !operations.some((op) => op.operationId === task.request.operationId),
   );
+  const orphanScreens = controller.workspace.screenTasks.filter(
+    (t) => !operations.some((op) => op.operationId === t.request.operationId),
+  );
   const orphanSettings = controller.workspace.settingsTasks.filter(
     (task) =>
       !operations.some(
         (operation) => operation.operationId === task.request.operationId,
       ),
   );
+  const orphanLever = controller.workspace.leverTasks.filter(
+    (task) =>
+      !operations.some((op) => op.operationId === task.request.operationId),
+  );
   const count =
     operations.length +
     orphanKeys.length +
     orphanOled.length +
-    orphanSettings.length;
+    orphanScreens.length +
+    orphanSettings.length +
+    orphanLever.length;
   return (
     <section id="tasks" className="section">
       {count ? <p className="field-hint">{count} 个任务</p> : null}
@@ -238,6 +268,14 @@ export function Tasks({
               controller={controller}
             />
           ))}
+          {orphanScreens.map((task) => (
+            <TaskRow
+              key={task.request.operationId}
+              screen={task}
+              runtime={runtime}
+              controller={controller}
+            />
+          ))}
           {orphanSettings.map((task) => (
             <TaskRow
               key={task.request.operationId}
@@ -246,10 +284,24 @@ export function Tasks({
               controller={controller}
             />
           ))}
+          {orphanLever.map((task) => (
+            <TaskRow
+              key={task.request.operationId}
+              lever={task}
+              runtime={runtime}
+              controller={controller}
+            />
+          ))}
           {operations.map((op) => (
             <TaskRow
               key={op.operationId}
               operation={op}
+              screen={controller.workspace.screenTasks.find(
+                (t) => t.request.operationId === op.operationId,
+              )}
+              lever={controller.workspace.leverTasks.find(
+                (task) => task.request.operationId === op.operationId,
+              )}
               settings={controller.workspace.settingsTasks.find(
                 (task) => task.request.operationId === op.operationId,
               )}

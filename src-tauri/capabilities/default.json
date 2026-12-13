@@ -16,12 +16,17 @@
     "allow-runtime-reconnect",
     "allow-runtime-configuration",
     "allow-runtime-read-configuration",
+    "allow-runtime-lever",
+    "allow-runtime-edit-lever",
     "allow-runtime-keymap",
     "allow-runtime-operation",
     "allow-runtime-device-connection",
+    "allow-runtime-scan-devices",
     "allow-runtime-prepare-resource",
     "allow-runtime-oled",
     "allow-runtime-upload-oled",
+    "allow-runtime-edit-oled",
+    "allow-runtime-limit-resource",
     "allow-runtime-control-operation",
     "allow-runtime-service-status",
     "allow-runtime-service-start",
@@ -30,9 +35,12 @@
     "allow-runtime-input-settings",
     "allow-runtime-set-input-monitor",
     "allow-runtime-patch-configuration",
+    "allow-runtime-edit-brightness",
     "allow-runtime-voice",
     "allow-runtime-hooks",
     "allow-runtime-hook-config",
-    "allow-tool-integration"
+    "allow-tool-integration",
+    "allow-runtime-read-component",
+    "clipboard-manager:allow-write-text"
   ]
 }

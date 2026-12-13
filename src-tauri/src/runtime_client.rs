@@ -73,6 +73,11 @@ pub struct Device {
     pub battery_percent: Option<u8>,
     pub work_mode: Option<u8>,
     pub lever: Option<String>,
+    #[serde(default)]
+    pub lever_position: Option<u8>,
+    // Forward current-connection evidence without dropping future capability fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub information: Option<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -86,6 +91,22 @@ pub struct Operation {
     pub error_code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration_progress: Option<ConfigurationProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keymap_conflict: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_conflict: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_initialization: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brightness_conflict: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lever_conflict: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lever_receipt: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oled_conflict: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oled_receipts: Option<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -122,11 +143,15 @@ pub struct Snapshot {
     pub instance_id: String,
     pub sequence: String,
     pub devices: Vec<Device>,
+    #[serde(default)]
+    pub discovery: Option<Value>,
     pub operations: Vec<Operation>,
     #[serde(default)]
     pub input: Option<InputState>,
     #[serde(default)]
     pub voice: Option<Value>,
+    #[serde(default)]
+    pub ahatype: Option<Value>,
     #[serde(default)]
     pub hooks: Option<Value>,
 }

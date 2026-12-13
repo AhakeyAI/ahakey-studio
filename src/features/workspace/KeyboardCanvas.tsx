@@ -6,13 +6,22 @@ import { descriptionId } from "../settings/model";
 import { StudioIcon, type IconName } from "../../components/StudioIcon";
 
 export const modeNames = ["Claude", "Cursor", "Codex", "custom"] as const;
-export type CanvasPart = "keymap" | "settings" | "oled";
+export type CanvasPart = "keymap" | "settings" | "oled" | "lever";
 export function leverLabel(value: string | null | undefined) {
-  return value === "automatic"
-    ? "自动批准"
-    : value === "manual"
-      ? "手动批准"
-      : "状态未知";
+  return (
+    (
+      {
+        automatic: "自动批准",
+        manual: "手动批准",
+        disabled: "不执行",
+        shortcut: "快捷键",
+        macro: "宏",
+      } as Record<string, string>
+    )[value ?? ""] ?? "未核对绑定"
+  );
+}
+export function leverPositionLabel(value: number | null | undefined) {
+  return value === 0 ? "上档" : value === 1 ? "下档" : "档位未知";
 }
 const keyIcons: IconName[] = ["microphone", "check", "close", "backspace"];
 export function KeyboardCanvas({
@@ -115,7 +124,8 @@ export function KeyboardCanvas({
           <div className="board-key-bed">
             {keyIcons.map((icon, index) => {
               const key = draft?.keys[keyId(mode, index)];
-              const description = fields?.[descriptionId(mode, index)]?.value;
+              const description =
+                key?.description ?? fields?.[descriptionId(mode, index)]?.value;
               return (
                 <button
                   key={index}
@@ -154,15 +164,22 @@ export function KeyboardCanvas({
           </button>
           <button
             className="board-lever"
-            aria-label="查看拨杆状态"
+            aria-label="配置拨杆"
+            aria-pressed={part === "lever"}
             onClick={onLever}
           >
             <span
-              className={`lever-track ${online && device?.lever === "automatic" ? "up" : ""}`}
+              className={`lever-track ${online && device?.connectionState === "ready" ? (device?.leverPosition === 0 ? "up" : device?.leverPosition === 1 ? "" : "unknown") : "unknown"}`}
             >
               <i />
             </span>
-            <small>{leverLabel(online ? device?.lever : null)}</small>
+            <small>
+              {leverPositionLabel(
+                online && device?.connectionState === "ready"
+                  ? device?.leverPosition
+                  : null,
+              )}
+            </small>
           </button>
         </div>
       </div>
@@ -179,7 +196,7 @@ export function KeyboardCanvas({
           onClick={() => onSelect("settings")}
         >
           <StudioIcon name="light" size={17} />
-          亮度与描述
+          灯条亮度
         </button>
         <button aria-pressed={part === "oled"} onClick={() => onSelect("oled")}>
           <StudioIcon name="screen" size={17} />

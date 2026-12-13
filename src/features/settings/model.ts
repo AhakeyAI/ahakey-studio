@@ -11,6 +11,7 @@ export interface DraftField {
   value: FieldValue;
   revision: number;
   dirty: boolean;
+  baseline?: FieldValue;
 }
 export interface SettingsDraft {
   fields: Record<string, DraftField>;
@@ -24,6 +25,8 @@ export interface SettingsTask {
   status: string;
   message: string | null;
   reconciled: boolean;
+  verification?: "verified" | "acknowledged";
+  conflict?: Operation["brightnessConflict"];
 }
 export const descriptionId = (mode: number, index: number) =>
   `description:${mode}:${index}`;
@@ -97,7 +100,7 @@ export function editField(
         counter,
         fields: {
           ...draft.fields,
-          [id]: { value, dirty: true, revision: counter },
+          [id]: { ...draft.fields[id], value, dirty: true, revision: counter },
         },
       },
     },
@@ -107,16 +110,25 @@ export function syncSettings(
   workspace: Workspace,
   document: ConfigurationDocument,
   now: string,
+  scope: readonly string[] = fieldIds,
 ): Workspace {
   const draft = workspace.settingsDrafts[document.deviceId] ?? empty();
   let counter = draft.counter;
-  const fields = Object.fromEntries(
-    Object.entries(observedFields(document)).map(([id, value]) => [
-      id,
-      { value, dirty: false, revision: ++counter },
-    ]),
-  );
-  const history = Object.values(draft.fields).some((field) => field.dirty)
+  const fields = { ...draft.fields };
+  for (const [id, value] of Object.entries(observedFields(document))) {
+    if (scope.includes(id))
+      fields[id] = {
+        value,
+        dirty: false,
+        revision: ++counter,
+        ...(id === "brightness"
+          ? { baseline: readbackBrightness(document) }
+          : {}),
+      };
+  }
+  const history = Object.entries(draft.fields).some(
+    ([id, field]) => scope.includes(id) && field.dirty,
+  )
     ? [
         { savedAt: now, fields: structuredClone(draft.fields) },
         ...draft.history,
@@ -133,16 +145,20 @@ export function syncSettings(
 export function restoreSettings(
   workspace: Workspace,
   deviceId: string,
+  scope: readonly string[] = fieldIds,
 ): Workspace {
   const draft = workspace.settingsDrafts[deviceId];
   if (!draft?.history.length) return workspace;
   let counter = draft.counter;
-  const fields = Object.fromEntries(
-    Object.entries(draft.history[0].fields).map(([id, field]) => [
-      id,
-      { ...field, revision: ++counter, dirty: field.value !== null },
-    ]),
-  );
+  const fields = { ...draft.fields };
+  for (const [id, field] of Object.entries(draft.history[0].fields)) {
+    if (scope.includes(id))
+      fields[id] = {
+        ...field,
+        revision: ++counter,
+        dirty: field.value !== null,
+      };
+  }
   return {
     ...workspace,
     settingsDrafts: {
@@ -176,6 +192,7 @@ export function prepareSettings(
   document: ConfigurationDocument,
   id: string,
   now: string,
+  scope?: readonly string[],
 ): SettingsTask {
   const request: ConfigurationPatch = {
     operationId: id,
@@ -186,7 +203,7 @@ export function prepareSettings(
   for (const [id, field] of Object.entries(
     workspace.settingsDrafts[document.deviceId]?.fields ?? {},
   )) {
-    if (!field.dirty) continue;
+    if (!field.dirty || (scope && !scope.includes(id))) continue;
     const error = validateField(id, field.value);
     if (error) throw new Error(error);
     revisions[id] = field.revision;
@@ -252,9 +269,35 @@ export function reconcileSettings(
   if (!["completed", "failed", "cancelled"].includes(operation.status))
     return updated;
   const draft = updated.settingsDrafts[operation.deviceId];
+  const progress = operation.configurationProgress;
+  const verified =
+    !!progress &&
+    progress.saveAcknowledged &&
+    progress.fieldsTotal ===
+      Object.keys(submittedFields(task.request)).length &&
+    progress.fieldsTotal > 0 &&
+    progress.fieldsVerified === progress.fieldsTotal;
+  updated = {
+    ...updated,
+    settingsTasks: updated.settingsTasks.map((item) =>
+      item.request.operationId === operation.operationId
+        ? {
+            ...item,
+            conflict: operation.brightnessConflict,
+            verification:
+              operation.status === "completed"
+                ? verified
+                  ? "verified"
+                  : "acknowledged"
+                : undefined,
+          }
+        : item,
+    ),
+  };
   if (
     operation.status === "completed" &&
     operation.effect === "complete" &&
+    verified &&
     draft
   ) {
     const fields = { ...draft.fields };
@@ -265,7 +308,11 @@ export function reconcileSettings(
         current.revision === task.revisions[id] &&
         current.value === value
       )
-        fields[id] = { ...current, dirty: false };
+        fields[id] = {
+          ...current,
+          dirty: false,
+          ...(id === "brightness" ? { baseline: value } : {}),
+        };
     }
     updated = {
       ...updated,
@@ -292,13 +339,72 @@ export function hasPendingWrites(
   workspace: Workspace,
   deviceId: string,
 ): boolean {
+  if (
+    workspace.screenTasks.some(
+      (task) => task.request.deviceId === deviceId && task.status === "paused",
+    )
+  )
+    return true;
   return [
     ...workspace.tasks,
     ...workspace.oledTasks,
+    ...workspace.screenTasks,
     ...workspace.settingsTasks,
+    ...(workspace.leverTasks ?? []),
   ].some(
     (task) =>
       task.request.deviceId === deviceId &&
       ["pending", "accepted", "running", "uncertain"].includes(task.status),
   );
+}
+
+export function readbackBrightness(
+  document: ConfigurationDocument,
+): number | null {
+  if (document.read && document.read.status !== "completed") return null;
+  return document.readback?.device?.brightnessPercent ?? null;
+}
+export function beginBrightness(
+  workspace: Workspace,
+  document: ConfigurationDocument,
+): Workspace {
+  const field = workspace.settingsDrafts[document.deviceId]?.fields.brightness;
+  if (field?.dirty) return workspace;
+  return syncSettings(workspace, document, new Date().toISOString(), [
+    "brightness",
+  ]);
+}
+export class BrightnessChanged extends Error {
+  constructor(public current: number) {
+    super("键盘亮度已变化，请核对后再写入。");
+  }
+}
+export class BrightnessBaselineRequired extends Error {
+  constructor() {
+    super("当前草稿没有已读取的亮度基线，请先核对键盘当前值。");
+  }
+}
+export function prepareBrightness(
+  workspace: Workspace,
+  document: ConfigurationDocument,
+  id: string,
+  now: string,
+  review?: { current?: number; legacyConfirmed?: boolean },
+): SettingsTask {
+  const task = prepareSettings(workspace, document, id, now, ["brightness"]);
+  const current = readbackBrightness(document);
+  const baseline =
+    review?.current ??
+    workspace.settingsDrafts[document.deviceId]?.fields.brightness?.baseline;
+  if (typeof baseline !== "number") {
+    if (current !== null) throw new BrightnessChanged(current);
+    if (!review?.legacyConfirmed) throw new BrightnessBaselineRequired();
+  } else if (current !== null && current !== baseline) {
+    throw new BrightnessChanged(current);
+  }
+  task.request.brightnessBaseline =
+    typeof baseline === "number"
+      ? { kind: "observed", value: baseline }
+      : { kind: "unverified" };
+  return task;
 }

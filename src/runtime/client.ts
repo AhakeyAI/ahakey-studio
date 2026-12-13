@@ -1,13 +1,17 @@
+import { ahaTypeError } from "../features/ahatype/model";
 import type { PreparedResource, OledDocument, OledRequest } from "./types";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   ClientView,
+  Device,
   ConfigurationDocument,
   ConfigurationPatch,
   Inspection,
   KeymapRequest,
+  LeverEdit,
   Operation,
   RuntimeError,
+  VoiceSetupRequest,
 } from "./types";
 export type { Device, Inspection, Operation } from "./types";
 
@@ -77,6 +81,20 @@ export function readConfiguration(
   requireDesktop();
   return invoke("runtime_configuration", { generation, deviceId });
 }
+export function readLever(
+  generation: number,
+  deviceId: string,
+): Promise<Device> {
+  requireDesktop();
+  return invoke("runtime_lever", { generation, deviceId });
+}
+export function editLever(
+  generation: number,
+  request: LeverEdit,
+): Promise<{ operationId: string; status: string }> {
+  requireDesktop();
+  return invoke("runtime_edit_lever", { generation, request });
+}
 export function applyKeymap(
   generation: number,
   request: KeymapRequest,
@@ -90,6 +108,12 @@ export function readOperation(
 ): Promise<Operation> {
   requireDesktop();
   return invoke("runtime_operation", { generation, operationId });
+}
+export function scanDevices(
+  generation: number,
+): Promise<import("./types").DeviceScan> {
+  requireDesktop();
+  return invoke("runtime_scan_devices", { generation });
 }
 export function setDeviceConnection(
   generation: number,
@@ -127,7 +151,25 @@ export function normalizeError(error: unknown): RuntimeError {
   };
 }
 export function describeError(error: unknown): string {
-  return normalizeError(error).message;
+  const problem = normalizeError(error);
+  if (
+    problem.code.startsWith("AHATYPE_") ||
+    problem.code === "INVALID_AHATYPE_ACCOUNT"
+  )
+    return ahaTypeError(problem.code);
+  return (
+    (
+      {
+        VOICE_DEVICE_REQUIRED:
+          "请在语音设置中关联当前蓝牙键盘，再启用已保存的语音预设。",
+        VOICE_FN_UNAVAILABLE:
+          "Fn/Globe 输入组件尚未就绪，请更新并重启匹配的后台组件。",
+        VOICE_ROUTE_CONFLICT: "此模式的语音预设已变化，请核对当前配置。",
+        VOICE_PROCESSING_UNAVAILABLE:
+          "当前 Runtime 或语音组件不支持云端整理，请使用本地转写。",
+      } as Record<string, string>
+    )[problem.code] ?? problem.message
+  );
 }
 
 export function prepareResource(bytes: Uint8Array): Promise<PreparedResource> {
@@ -140,6 +182,25 @@ export function readOled(
 ): Promise<OledDocument> {
   requireDesktop();
   return invoke("runtime_oled", { generation, deviceId });
+}
+export function editScreen(
+  generation: number,
+  request: import("./types").OledEditRequest,
+): Promise<{ operationId: string; status: string }> {
+  requireDesktop();
+  return invoke("runtime_edit_oled", { generation, request });
+}
+export function limitResource(
+  generation: number,
+  resourceId: string,
+  maxFrames: number,
+): Promise<PreparedResource> {
+  requireDesktop();
+  return invoke("runtime_limit_resource", {
+    generation,
+    resourceId,
+    maxFrames,
+  });
 }
 export function uploadOled(
   generation: number,
@@ -166,7 +227,9 @@ export type SettingsPane =
   | "inputMonitoring"
   | "microphone"
   | "speechRecognition"
-  | "accessibility";
+  | "accessibility"
+  | "dictation"
+  | "siri";
 export function openSystemSettings(pane: SettingsPane): Promise<void> {
   requireDesktop();
   return invoke("system_open_settings", { pane });
@@ -190,6 +253,14 @@ export function saveInputSettings(
   return invoke("runtime_set_input_monitor", { enabled });
 }
 
+export function editBrightness(
+  generation: number,
+  request: ConfigurationPatch,
+): Promise<{ operationId: string; status: string }> {
+  requireDesktop();
+  return invoke("runtime_edit_brightness", { generation, request });
+}
+
 export function patchConfiguration(
   generation: number,
   request: ConfigurationPatch,
@@ -198,6 +269,14 @@ export function patchConfiguration(
   return invoke("runtime_patch_configuration", { generation, request });
 }
 
+export function startComponentRead(
+  generation: number,
+  deviceId: string,
+  target: import("./types").ReadTarget,
+): Promise<import("./types").ConfigurationRead> {
+  requireDesktop();
+  return invoke("runtime_read_component", { generation, deviceId, target });
+}
 export function startConfigurationRead(
   generation: number,
   deviceId: string,
@@ -243,4 +322,123 @@ export function toolIntegration(
 ): Promise<ToolIntegrationStatus> {
   requireDesktop();
   return invoke("tool_integration", { tool, action });
+}
+
+export function transcriptRequest<T = { copied: boolean }>(
+  generation: number,
+  params:
+    | { action: "read"; id: string }
+    | { action: "edit"; id: string; revision: number; text: string }
+    | {
+        action: "copy";
+        id: string;
+        revision: number;
+        confirmedReview: boolean;
+      },
+): Promise<T> {
+  requireDesktop();
+  return invoke("runtime_voice", {
+    generation,
+    method: "voice.transcript",
+    params,
+  });
+}
+
+export function ahaTypeRequest(
+  generation: number,
+  params: import("./types").AhaTypeRequest,
+): Promise<import("./types").AhaTypeView> {
+  requireDesktop();
+  return invoke("runtime_voice", {
+    generation,
+    method: "ahatype.control",
+    params,
+  });
+}
+
+export function prepareVoiceSetup(
+  generation: number,
+  deviceId: string,
+): Promise<import("./types").VoiceSetupPreview> {
+  requireDesktop();
+  return invoke("runtime_voice", {
+    generation,
+    method: "voice.setup",
+    params: { action: "prepare", deviceId } satisfies VoiceSetupRequest,
+  });
+}
+export function applyVoiceSetup(
+  generation: number,
+  baseline: import("./types").VoiceSetupPreview,
+): Promise<import("./types").VoiceView> {
+  requireDesktop();
+  return invoke("runtime_voice", {
+    generation,
+    method: "voice.setup",
+    params: { action: "apply", baseline } satisfies VoiceSetupRequest,
+  });
+}
+
+export function activateVoiceSetup(
+  generation: number,
+  baseline: import("./types").VoiceSetupPreview,
+  inputDeviceId: string,
+  autoInsert: boolean,
+): Promise<import("./types").VoiceView> {
+  requireDesktop();
+  return invoke("runtime_voice", {
+    generation,
+    method: "voice.setup",
+    params: {
+      action: "activate",
+      baseline,
+      inputDeviceId,
+      autoInsert,
+    } satisfies VoiceSetupRequest,
+  });
+}
+
+export function prepareVoiceInitialization(
+  generation: number,
+  deviceId: string,
+): Promise<import("./types").VoiceInitializationPreview> {
+  requireDesktop();
+  return invoke("runtime_voice", {
+    generation,
+    method: "voice.initialize",
+    params: {
+      action: "prepare",
+      deviceId,
+    } satisfies import("./types").VoiceInitializationRequest,
+  });
+}
+export function initializeVoiceRoutes(
+  generation: number,
+  request: import("./types").VoiceInitializationEdit,
+): Promise<Operation> {
+  requireDesktop();
+  return invoke("runtime_voice", {
+    generation,
+    method: "voice.initialize",
+    params: {
+      action: "initialize",
+      request,
+    } satisfies import("./types").VoiceInitializationRequest,
+  });
+}
+export function verifyVoiceInitialization(
+  generation: number,
+  operationId: string,
+  connectionId: string,
+): Promise<Operation> {
+  requireDesktop();
+  return invoke("runtime_voice", {
+    generation,
+    method: "voice.initialize",
+    params: {
+      action: "verify",
+      operationId,
+      connectionId,
+    } satisfies import("./types").VoiceInitializationRequest,
+  });
 }

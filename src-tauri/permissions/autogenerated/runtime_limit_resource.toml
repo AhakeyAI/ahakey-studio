@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-runtime-limit-resource"
+description = "Enables the runtime_limit_resource command without any pre-configured scope."
+commands.allow = ["runtime_limit_resource"]
+
+[[permission]]
+identifier = "deny-runtime-limit-resource"
+description = "Denies the runtime_limit_resource command without any pre-configured scope."
+commands.deny = ["runtime_limit_resource"]

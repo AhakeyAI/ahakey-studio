@@ -45,11 +45,14 @@ async fn main() {
         .unwrap();
     let action = json!({"type":"shortcut","modifiers":["gui"],"keyCode":5});
     let request = KeymapRequest {
+        voice: None,
         operation_id: "studio-smoke-keymap".into(),
         device_id: "mock-x1".into(),
         base_token: before["baseToken"].as_str().unwrap().into(),
         mode: 0,
         keys: vec![KeyBinding {
+            description: None,
+            baseline: None,
             index: 0,
             action: action.clone(),
         }],
@@ -193,6 +196,7 @@ async fn main() {
         device_id: "mock-x1".into(),
         base_token: fields_before["baseToken"].as_str().unwrap().into(),
         brightness_percent: Some(57),
+        brightness_baseline: None,
         descriptions: vec![DescriptionPatch {
             mode: 2,
             index: 1,

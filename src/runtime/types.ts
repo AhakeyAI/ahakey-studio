@@ -1,3 +1,39 @@
+export interface LeverPosition {
+  bindType: number;
+  action: number[];
+}
+export interface LeverEdit {
+  operationId: string;
+  deviceId: string;
+  connectionId: string;
+  baseline: LeverPosition[];
+  positions: LeverPosition[];
+}
+export interface LeverBindings {
+  source: "readback" | "legacy";
+  physicalPosition: 0 | 1 | null;
+  positions: LeverPosition[];
+}
+export interface DeviceInformation {
+  connectionId: string;
+  firmware: {
+    status: "unread" | "reported" | "legacy" | "invalid";
+    catalogKey: string | null;
+    version: string | null;
+    hardwareRevision: string | null;
+    protocolProfile: string | null;
+  };
+  capabilities: {
+    configurationReadback: "unknown" | "supported" | "unsupported";
+    k1Routes: "unknown" | "supported" | "unsupported";
+    consumerRoutes?: "unknown" | "supported" | "unsupported";
+    oledResources: "unknown" | "supported" | "unsupported";
+    leverBindings?: "unknown" | "supported" | "unsupported";
+    fields?: Record<string, "unknown" | "supported" | "unsupported">;
+  };
+  signal: { dbm: number; observedAtMs: number } | null;
+  lever?: LeverBindings | null;
+}
 export interface Device {
   deviceId: string;
   name: string;
@@ -5,14 +41,32 @@ export interface Device {
   batteryPercent: number | null;
   workMode: number | null;
   lever: string | null;
+  leverPosition?: 0 | 1 | null;
+  information?: DeviceInformation | null;
 }
 export interface Operation {
+  voiceInitialization?: {
+    modes: VoiceInitializationMode[];
+    verifiedConnectionId: string | null;
+    recovered: boolean;
+  };
   operationId: string;
   deviceId: string;
   status: string;
   progress: number;
   effect: string;
   errorCode: string | null;
+  leverConflict?: { connectionId: string; current: LeverPosition[] };
+  leverReceipt?: {
+    connectionId: string;
+    positions: LeverPosition[];
+    wrote: boolean;
+  };
+  keymapConflict?: { mode: number; index: number; current: KeyValue };
+  voiceConflict?: { mode: number; current: AppliedVoiceRoute | null };
+  brightnessConflict?: { current: number };
+  oledConflict?: { current: OledBaseline[] };
+  oledReceipts?: { resourceId: string; baseline: OledBaseline }[];
   configurationProgress?: {
     fieldsTotal: number;
     fieldsAcknowledged: number;
@@ -26,6 +80,12 @@ export interface InputState {
   permission: string;
   devices: { inputDeviceId: string; name: string; stableId?: string | null }[];
 }
+export interface DeviceScan {
+  status: "inactive" | "scanning" | "waiting" | "error";
+  lastScanAtMs: number | null;
+  errorCode: string | null;
+  selectedDeviceId: string | null;
+}
 export interface Inspection {
   protocol: { major: number; minor: number };
   instanceId: string;
@@ -35,9 +95,11 @@ export interface Inspection {
     instanceId: string;
     sequence: string;
     devices: Device[];
+    discovery?: DeviceScan | null;
     operations: Operation[];
     input?: InputState | null;
     voice?: VoiceView | null;
+    ahatype?: AhaTypeView | null;
     hooks?: HooksView | null;
   };
 }
@@ -59,10 +121,17 @@ export type MacroStep =
   | { type: "delay"; delayMs: number }
   | { type: "releaseAll" | "noOp" };
 export type Action =
+  | { type: "consumer"; usage: number }
   | { type: "disabled" }
   | { type: "shortcut"; modifiers: Modifier[]; keyCode: number }
   | { type: "macro"; steps: MacroStep[] };
+export type ReadTarget =
+  | { type: "brightness" }
+  | { type: "key"; mode: number; index: number }
+  | { type: "lights"; mode: number };
 export interface ConfigurationRead {
+  requestId?: string;
+  target?: ReadTarget;
   status: "reading" | "completed" | "failed";
   attempt: number;
   maxAttempts: number;
@@ -91,16 +160,30 @@ export interface ConfigurationDocument {
         role: string;
         action: Action | null;
         description: string | null;
+        voiceRoute?: number[];
+        legacyVoiceState?: number;
       }[];
     }[];
   };
 }
+export interface KeyValue {
+  action: Action;
+  description: string;
+}
+export type KeyBaseline =
+  ({ kind: "observed" } & KeyValue) | { kind: "unverified" };
 export interface KeymapRequest {
+  voice?: VoiceRouteEdit;
   operationId: string;
   deviceId: string;
   baseToken: string;
   mode: number;
-  keys: { index: number; action: Action }[];
+  keys: {
+    index: number;
+    action: Action;
+    description?: string;
+    baseline?: KeyBaseline;
+  }[];
 }
 export type OledState = "working" | "waiting" | "done";
 export type OledTarget =
@@ -121,15 +204,27 @@ export interface OledDocument {
   width: number;
   height: number;
   intervalMs: number;
-  entries: {
-    target: OledTarget;
-    valid: boolean;
-    writeState: string;
-    frameCount: number;
-    byteLength: number;
-    crc32: number;
-    maxFrames: number;
-  }[];
+  entries: OledEntry[];
+}
+export interface OledEntry {
+  target: OledTarget;
+  valid: boolean;
+  writeState: string;
+  frameCount: number;
+  byteLength: number;
+  crc32: number;
+  maxFrames: number;
+}
+export interface OledBaseline {
+  profile: string;
+  entry: OledEntry;
+}
+
+export interface OledEditRequest {
+  operationId: string;
+  deviceId: string;
+  baseToken: string;
+  items: { target: OledTarget; resourceId: string; baseline: OledBaseline }[];
 }
 export interface OledRequest {
   operationId: string;
@@ -161,18 +256,72 @@ export interface ConfigurationPatch {
   deviceId: string;
   baseToken: string;
   brightnessPercent?: number;
+  brightnessBaseline?:
+    { kind: "observed"; value: number } | { kind: "unverified" };
   descriptions?: DescriptionPatch[];
 }
 
 export interface VoicePreferences {
   enabled: boolean;
   inputDeviceId: string | null;
-  trigger: "hold" | "toggle";
+  trigger: "hold" | "toggle" | "combined";
+  deviceId?: string | null;
+  longPressThresholdMs?: number;
   locale: string;
   autoInsert: boolean;
   onDeviceOnly: boolean;
 }
+export interface VoiceRouteSettings {
+  preset: "systemDictation" | "appTranscription" | "fnGlobe" | "custom";
+  policy: {
+    shortPressAhaType: boolean;
+    longPressAhaType: boolean;
+    longPressThresholdMs: number;
+  };
+}
+export interface AppliedVoiceRoute {
+  settings: VoiceRouteSettings;
+  action: Action;
+}
+export interface VoiceRouteEdit {
+  baseline: AppliedVoiceRoute | null;
+  settings: VoiceRouteSettings;
+}
+export interface VoiceTranscriptSummary {
+  id: string;
+  revision: number;
+  preview: string;
+  requiresReview: boolean;
+}
+export interface VoiceTranscript {
+  id: string;
+  revision: number;
+  text: string;
+  previousText: string | null;
+  requiresReview: boolean;
+}
 export interface VoiceView {
+  processingError?: string | null;
+  supportsProcessedText?: boolean;
+  deferredTranscripts?: VoiceTranscriptSummary[];
+  requiresReview?: boolean;
+  capturePhase?: "starting" | "recording" | "finalizing" | null;
+  routes?: Record<string, Record<string, AppliedVoiceRoute>>;
+  appliedRoute?: AppliedVoiceRoute | null;
+  fnMapping?: {
+    requestId: string;
+    inputDeviceId: string | null;
+    status: string;
+  };
+  supportedTriggers?: VoicePreferences["trigger"][];
+  pressPending?: boolean;
+  gesture?: "shortPress" | "longPress" | null;
+  routeReady?: boolean;
+  routeContext?: {
+    deviceId: string;
+    connectionId: string;
+    mode: number;
+  } | null;
   available: boolean;
   status: string;
   preferences: VoicePreferences;
@@ -221,3 +370,93 @@ export interface HooksView {
   selectedRequestId: string | null;
   learning: string | null;
 }
+
+export type AhaTypePlan = "monthly" | "quarterly" | "yearly";
+export interface AhaTypeOrder {
+  plan: AhaTypePlan;
+  amountFen: number | null;
+  outTradeNo: string;
+  paymentUrl: string;
+  qrSvg: string;
+  status: "pending" | "paid" | "failed";
+  polling: boolean;
+}
+export interface AhaTypeProfile {
+  phone: string;
+  validUntil: string | null;
+  usedDaily: number;
+  limitDaily: number;
+  usedWeekly: number;
+  limitWeekly: number;
+  usedMonthly: number;
+  limitMonthly: number;
+  rechargePricesFen?: Partial<Record<AhaTypePlan, number>>;
+}
+export interface AhaTypeView {
+  revision: number;
+  enabled: boolean;
+  loggedIn: boolean;
+  busy: boolean;
+  membership: "valid" | "expired" | "unknown" | "unreadable";
+  profile: AhaTypeProfile | null;
+  error: string | null;
+  loginPhone?: string;
+  order?: AhaTypeOrder | null;
+  notice?: string | null;
+  features?: string[];
+}
+export type AhaTypeRequest =
+  | { action: "login" | "register"; phone: string; password: string }
+  | {
+      action:
+        "logout" | "refresh" | "switchAccount" | "refreshOrder" | "closeOrder";
+    }
+  | { action: "redeemCoupon"; code: string }
+  | { action: "createOrder"; plan: AhaTypePlan }
+  | { action: "setEnabled"; enabled: boolean };
+
+export interface VoiceSetupPreview {
+  deviceId: string;
+  connectionId: string;
+  baseToken: string;
+  modes: {
+    mode: number;
+    route: AppliedVoiceRoute | null;
+    saved: AppliedVoiceRoute | null;
+    legacyVoiceState: number | null;
+  }[];
+}
+
+export type VoiceSetupRequest =
+  | { action: "prepare"; deviceId: string }
+  | { action: "apply"; baseline: VoiceSetupPreview }
+  | {
+      action: "activate";
+      baseline: VoiceSetupPreview;
+      inputDeviceId: string;
+      autoInsert: boolean;
+    };
+
+export interface VoiceInitializationMode {
+  mode: number;
+  action: KeyValue["action"];
+  record: number[];
+}
+export interface VoiceInitializationPreparation {
+  restore: { handled: false; state: "storageUnavailable"; attempt: 0 };
+  voiceState: number;
+  modes: VoiceInitializationMode[];
+}
+export interface VoiceInitializationPreview {
+  deviceId: string;
+  connectionId: string;
+  baseline: VoiceInitializationPreparation;
+}
+export interface VoiceInitializationEdit extends VoiceInitializationPreview {
+  operationId: string;
+  confirmed: true;
+}
+export type VoiceInitializationRequest =
+  | { action: "prepare"; deviceId: string }
+  | { action: "initialize"; request: VoiceInitializationEdit }
+  | { action: "verify"; operationId: string; connectionId: string };

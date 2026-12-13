@@ -1,6 +1,7 @@
 import { Dialog } from "../../components/Dialog";
 import type { ClientView } from "../../runtime/types";
 import type { WorkspaceController } from "../keymap/useWorkspace";
+import { slotId } from "../oled/screenModel";
 import { targetLabel } from "../oled/model";
 import { useOperationControl } from "./useOperationControl";
 export function OperationDialog({
@@ -8,23 +9,31 @@ export function OperationDialog({
   runtime,
   controller,
   onClose,
+  onContinue,
+  onFinish,
 }: {
   id: string;
   runtime: ClientView;
   controller: WorkspaceController;
   onClose: () => void;
+  onContinue?: () => void;
+  onFinish?: () => void;
 }) {
   const { busy, error, query, control } = useOperationControl(
     id,
     runtime,
     controller,
   );
-  const task = controller.workspace.oledTasks.find(
+  const screen = controller.workspace.screenTasks.find(
+    (t) => t.request.operationId === id,
+  );
+  const legacy = controller.workspace.oledTasks.find(
     (task) => task.request.operationId === id,
   );
   const operation = runtime.inspection?.snapshot.operations.find(
     (operation) => operation.operationId === id,
   );
+  const task = screen ?? legacy;
   if (!task) return null;
   const online = runtime.status === "connected";
   const status = operation?.status ?? task.status;
@@ -39,7 +48,9 @@ export function OperationDialog({
   const progress = operation
     ? Math.round(Math.max(0, Math.min(1, operation.progress)) * 100)
     : 0;
-  const completed = status === "completed" && operation?.effect === "complete";
+  const completed = screen
+    ? screen.verified
+    : status === "completed" && operation?.effect === "complete";
   const title = !online
     ? "连接已中断"
     : completed
@@ -61,6 +72,16 @@ export function OperationDialog({
           <button className="secondary-button" onClick={onClose} autoFocus>
             {active ? "返回编辑，后台继续" : "返回编辑"}
           </button>
+          {completed && onContinue ? (
+            <button className="secondary-button" onClick={onContinue}>
+              继续编辑
+            </button>
+          ) : null}
+          {completed && onFinish ? (
+            <button className="primary-button" onClick={onFinish}>
+              完成编辑
+            </button>
+          ) : null}
           {active ? (
             <button
               className="primary-button"
@@ -91,9 +112,26 @@ export function OperationDialog({
         </>
       }
     >
-      <p>
-        {targetLabel(task.request.target)}，{task.filename}
-      </p>
+      {screen ? (
+        <>
+          <p>
+            已确认 {screen.receipts.length} / {screen.request.items.length}{" "}
+            个画面
+          </p>
+          <ul>
+            {screen.request.items.map((item) => (
+              <li key={slotId(item.target)}>
+                {targetLabel(item.target)}：
+                {screen.submitted[slotId(item.target)]?.filename}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : legacy ? (
+        <p>
+          {targetLabel(legacy.request.target)}，{legacy.filename}
+        </p>
+      ) : null}
       <div className="operation-progress dialog-progress">
         <progress max="100" value={progress} aria-label="上传进度" />
         <strong>{progress}%</strong>
@@ -120,6 +158,12 @@ export function OperationDialog({
         <p>目标画面的写入结果仍待核对，暂停不会回滚已写入内容。</p>
       ) : null}
       {completed ? <p>画面已写入并通过校验。</p> : null}
+      {screen && status === "completed" && !completed ? (
+        <p role="alert">任务已结束，画面确认回执仍待核对，本地草稿已保留。</p>
+      ) : null}
+      {screen?.conflict ? (
+        <p>键盘画面与编辑基线不同，请返回编辑核对冲突。</p>
+      ) : null}
       {error || task.message ? (
         <p className="inline-error" role="alert">
           {error ?? task.message}

@@ -30,6 +30,14 @@ pub struct ClientView {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ReadTarget {
+    Brightness {},
+    Key { mode: u8, index: u8 },
+    Lights { mode: u8 },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KeymapRequest {
     pub operation_id: String,
@@ -37,12 +45,18 @@ pub struct KeymapRequest {
     pub base_token: String,
     pub mode: u8,
     pub keys: Vec<KeyBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Value>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyBinding {
     pub index: u8,
     pub action: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -53,6 +67,8 @@ pub struct ConfigurationPatch {
     pub base_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brightness_percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brightness_baseline: Option<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub descriptions: Vec<DescriptionPatch>,
 }
@@ -172,12 +188,22 @@ impl RuntimeSession {
     ) -> Result<Value, ClientError> {
         let method = match method {
             "voice.get" => "voice.get",
+            "ahatype.get" => "ahatype.get",
+            "ahatype.control" => "ahatype.control",
+            "voice.setup" => "voice.setup",
+            "voice.initialize" => "voice.initialize",
             "voice.configure" => "voice.configure",
             "voice.control" => "voice.control",
+            "voice.transcript" => "voice.transcript",
             _ => return Err(ClientError::new("INVALID_PARAMS", "未知语音操作。")),
         };
-        self.request(generation, method, params, method != "voice.get")
-            .await
+        self.request(
+            generation,
+            method,
+            params,
+            !matches!(method, "voice.get" | "ahatype.get"),
+        )
+        .await
     }
     pub async fn configuration(
         &self,
@@ -188,6 +214,20 @@ impl RuntimeSession {
             generation,
             "configuration.get",
             json!({"deviceId":device_id}),
+            false,
+        )
+        .await
+    }
+    pub async fn read_component(
+        &self,
+        generation: u64,
+        device_id: String,
+        target: ReadTarget,
+    ) -> Result<Value, ClientError> {
+        self.request(
+            generation,
+            "configuration.readComponent",
+            json!({"deviceId":device_id,"target":target}),
             false,
         )
         .await
@@ -205,6 +245,18 @@ impl RuntimeSession {
         )
         .await
     }
+    pub async fn scan_devices(&self, generation: u64) -> Result<Value, ClientError> {
+        self.request(generation, "device.scan", json!({}), false)
+            .await
+    }
+    pub async fn edit_brightness(
+        &self,
+        generation: u64,
+        request: ConfigurationPatch,
+    ) -> Result<Value, ClientError> {
+        self.request(generation, "brightness.edit", json!(request), true)
+            .await
+    }
     pub async fn patch_configuration(
         &self,
         generation: u64,
@@ -218,8 +270,17 @@ impl RuntimeSession {
         generation: u64,
         request: KeymapRequest,
     ) -> Result<Value, ClientError> {
-        self.request(generation, "keymap.apply", json!(request), true)
-            .await
+        self.request(
+            generation,
+            if request.keys.iter().any(|key| key.baseline.is_some()) {
+                "keymap.edit"
+            } else {
+                "keymap.apply"
+            },
+            json!(request),
+            true,
+        )
+        .await
     }
     pub async fn operation(
         &self,
@@ -252,9 +313,38 @@ impl RuntimeSession {
         )
         .await
     }
+    pub async fn edit_lever(&self, generation: u64, request: Value) -> Result<Value, ClientError> {
+        self.request(generation, "lever.edit", request, true).await
+    }
+    pub async fn lever(&self, generation: u64, device_id: String) -> Result<Value, ClientError> {
+        self.request(
+            generation,
+            "lever.get",
+            json!({"deviceId":device_id}),
+            false,
+        )
+        .await
+    }
     pub async fn oled(&self, generation: u64, device_id: String) -> Result<Value, ClientError> {
         self.request(generation, "oled.get", json!({"deviceId":device_id}), false)
             .await
+    }
+    pub async fn edit_oled(&self, generation: u64, request: Value) -> Result<Value, ClientError> {
+        self.request(generation, "oled.edit", request, true).await
+    }
+    pub async fn limit_resource(
+        &self,
+        generation: u64,
+        resource_id: String,
+        max_frames: u16,
+    ) -> Result<Value, ClientError> {
+        self.request(
+            generation,
+            "resource.limitFrames",
+            json!({"resourceId": resource_id, "maxFrames": max_frames}),
+            false,
+        )
+        .await
     }
     pub async fn upload_oled(
         &self,
@@ -503,6 +593,9 @@ impl Driver {
             "hooks.changed" => {
                 inspection.snapshot.hooks = Some(event["data"].clone());
             }
+            "ahatype.changed" => {
+                inspection.snapshot.ahatype = Some(event["data"].clone());
+            }
             "voice.changed" => {
                 inspection.snapshot.voice = Some(event["data"].clone());
             }
@@ -512,6 +605,9 @@ impl Driver {
                     serde_json::from_value(event["data"].clone())
                         .map_err(|_| ClientError::protocol())?,
                 );
+            }
+            "discovery.changed" => {
+                inspection.snapshot.discovery = Some(event["data"].clone());
             }
             "device.changed" => {
                 let device: Device = serde_json::from_value(event["data"].clone())
@@ -572,11 +668,15 @@ fn rpc_result(value: &Value) -> Result<Value, ClientError> {
             })
             .unwrap_or("RPC_FAILED");
         let message = match code {
+            "CONNECTION_CHANGED" => "设备连接已变化，请重新读取并核对。",
+            "LEVER_CONFLICT" => "拨杆绑定已变化，请核对键盘当前值。",
+            "LEVER_READBACK_MISMATCH" => "写入已应答，但拨杆绑定读回不一致。",
             "BASE_CONFLICT" => "键盘配置已变化，请重新读取并核对本次修改。",
             "BUSY" => "设备正在执行其他任务，请等待任务结束。",
             "DEVICE_NOT_READY" => "键盘尚未就绪，请等待设备连接。",
             "OPERATION_NOT_FOUND" => "Runtime 中没有找到这个任务，请保留原记录并核对。",
             "INVALID_PARAMS" => "提交的键位设置无效，请检查键码和宏步骤。",
+            "CAPABILITY_UNVERIFIED" => "尚未核对当前连接的 Voice 路由，请重新读取设备设置。",
             "UNSUPPORTED_CAPABILITY" => "当前 Runtime 或固件不支持这项操作。",
             _ => "Runtime 未能执行这项操作。",
         };

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-runtime-edit-brightness"
+description = "Enables the runtime_edit_brightness command without any pre-configured scope."
+commands.allow = ["runtime_edit_brightness"]
+
+[[permission]]
+identifier = "deny-runtime-edit-brightness"
+description = "Denies the runtime_edit_brightness command without any pre-configured scope."
+commands.deny = ["runtime_edit_brightness"]
