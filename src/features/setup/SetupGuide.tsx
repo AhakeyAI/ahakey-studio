@@ -32,7 +32,10 @@ export function SetupGuide({
   const connected = runtime.status === "connected";
   const keyboard =
     connected && snapshot?.devices.some((d) => d.connectionState === "ready");
-  const voice = connected && snapshot?.voice?.preferences.enabled;
+  const voice =
+    connected &&
+    snapshot?.voice?.preferences.enabled &&
+    snapshot.voice.routeReady !== false;
   function finish() {
     rememberSetup();
     onClose();

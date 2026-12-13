@@ -1,3 +1,6 @@
+import { VoiceSetupPanel } from "./VoiceSetupPanel";
+import { ahaTypeError } from "../ahatype/model";
+import { DeferredTranscripts } from "./DeferredTranscripts";
 import { useState } from "react";
 import type { ClientView, VoicePreferences } from "../../runtime/types";
 import {
@@ -12,6 +15,7 @@ export const voiceStatus: Record<string, string> = {
   idle: "就绪",
   recording: "正在录音",
   finalizing: "正在完成转写",
+  processing: "AhaType 整理中",
   inserting: "正在输出",
   completed: "转写完成",
   failed: "未完成",
@@ -25,6 +29,8 @@ const permissions: Record<string, string> = {
 const errors: Record<string, string> = {
   VOICE_UNAVAILABLE: "语音组件未就绪，请更新并重启 Runtime。",
   VOICE_PERMISSION_REQUIRED: "请先授予麦克风与语音识别权限。",
+  VOICE_DEVICE_NOT_READY:
+    "关联键盘尚未连接，或当前模式尚未读取。请连接后再保存。",
   VOICE_INPUT_REQUIRED: "请启用后台输入监听，并选择当前 AhaKey 输入设备。",
   VOICE_INPUT_NOT_READY: "请先松开键盘按键，确认输入监听正常后再启用。",
   VOICE_INPUT_LOST:
@@ -51,24 +57,46 @@ const outputs: Record<string, string> = {
 
 export function VoicePanel({ runtime }: { runtime: ClientView }) {
   const view = runtime.inspection?.snapshot.voice;
-  const [draft, setDraft] = useState<VoicePreferences>(
-    () =>
-      view?.preferences ?? {
-        enabled: false,
-        inputDeviceId: null,
-        trigger: "hold",
-        locale: "zh-CN",
-        autoInsert: false,
-        onDeviceOnly: false,
-      },
-  );
-  const [busy, setBusy] = useState(false);
+  const preferences = view?.preferences ?? {
+    enabled: false,
+    inputDeviceId: null,
+    trigger: "hold" as const,
+    locale: "zh-CN",
+    autoInsert: false,
+    onDeviceOnly: false,
+  };
+  // Runtime owns unchanged values; keep only the fields the user actually edited.
+  const [edits, setEdits] = useState<Partial<VoicePreferences>>({});
+  const draft: VoicePreferences = { ...preferences, ...edits };
+  function setDraft(next: VoicePreferences) {
+    setEdits(
+      Object.fromEntries(
+        Object.entries(next).filter(
+          ([key, value]) =>
+            !Object.is(value, preferences[key as keyof VoicePreferences]),
+        ),
+      ),
+    );
+  }
+  const [requestBusy, setBusy] = useState(false);
+  const busy =
+    requestBusy ||
+    !!runtime.inspection?.snapshot.operations.some(
+      (op) =>
+        op.voiceInitialization && ["accepted", "running"].includes(op.status),
+    );
   const [error, setError] = useState<string | null>(null);
   const connected = runtime.status === "connected";
   const supported = runtime.inspection?.methods.includes("voice.control");
-  const active = ["recording", "finalizing", "inserting"].includes(
-    view?.status ?? "",
-  );
+  const combined = view?.supportedTriggers?.includes("combined") === true;
+  const threshold = draft.longPressThresholdMs ?? 500;
+  const validThreshold =
+    Number.isInteger(threshold) && threshold >= 200 && threshold <= 2000;
+  const active =
+    view?.pressPending ||
+    ["recording", "finalizing", "processing", "inserting"].includes(
+      view?.status ?? "",
+    );
   const ready = connected && supported && view?.available;
   async function run(
     method: "voice.configure" | "voice.control",
@@ -77,8 +105,8 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
     setBusy(true);
     setError(null);
     try {
-      const updated = await voiceRequest(runtime.generation, method, params);
-      if (method === "voice.configure") setDraft(updated.preferences);
+      await voiceRequest(runtime.generation, method, params);
+      if (method === "voice.configure") setEdits({});
     } catch (cause) {
       const code = (cause as { code?: string }).code;
       setError((code && errors[code]) || describeError(cause));
@@ -110,12 +138,30 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
           ))
       }
     >
+      {runtime.inspection?.methods.includes("voice.setup") &&
+        runtime.inspection.methods.includes("configuration.readComponent") && (
+          <VoiceSetupPanel
+            runtime={runtime}
+            busy={busy}
+            onBusyChange={setBusy}
+          />
+        )}
       {!supported ? (
         <p className="inline-notice">请连接支持语音输入的新版 Runtime。</p>
       ) : null}
       {supported && !view?.available ? (
         <p className="inline-notice">
           语音组件未就绪；模拟 Runtime 不启动真实麦克风。
+        </p>
+      ) : null}
+      {view?.pressPending ? (
+        <p role="status">语音键已按下，正在判断短按或长按…</p>
+      ) : null}
+      {view?.gesture && active ? (
+        <p role="status">
+          {view.gesture === "longPress"
+            ? "长按录音，松开结束"
+            : "短按录音，再次短按结束"}
         </p>
       ) : null}
       <div className="system-card">
@@ -136,7 +182,12 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
         </dl>
         <div className="voice-actions">
           <button
-            disabled={!ready || busy || active}
+            disabled={
+              !ready ||
+              busy ||
+              (active &&
+                !["finalizing", "processing"].includes(view?.status ?? ""))
+            }
             onClick={() => control("permissions")}
           >
             请求语音权限
@@ -172,12 +223,19 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
       <div className="system-card">
         <h3>试录</h3>
         <p role="status">
-          {voiceStatus[view?.status ?? "unavailable"] ?? view?.status}，
-          按键录音{view?.preferences.enabled ? "已启用" : "未启用"}
+          {view?.capturePhase === "starting"
+            ? "正在启动麦克风，就绪后说话"
+            : (voiceStatus[view?.status ?? "unavailable"] ?? view?.status)}
+          ， 按键录音{view?.preferences.enabled ? "已启用" : "未启用"}
         </p>
         <div className="voice-actions">
           <button
-            disabled={!ready || busy || active}
+            disabled={
+              !ready ||
+              busy ||
+              (active &&
+                !["finalizing", "processing"].includes(view?.status ?? ""))
+            }
             onClick={() => control("start")}
           >
             开始试录
@@ -196,7 +254,11 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
           </button>
           <button
             disabled={
-              !ready || busy || view?.status !== "completed" || !view?.text
+              !ready ||
+              busy ||
+              view?.status !== "completed" ||
+              !view?.text ||
+              view?.requiresReview
             }
             onClick={() => control("copy")}
           >
@@ -204,14 +266,25 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
           </button>
         </div>
         <p className="field-hint">仅预览，最长 120 秒。</p>
+        {view?.processingError && (
+          <p className="inline-notice" role="status">
+            {ahaTypeError(view.processingError)}已保留本地原文。
+          </p>
+        )}
         <textarea
           aria-label="语音转写结果"
           readOnly
           value={view?.text ?? ""}
           rows={4}
         />
+        {view?.requiresReview ? (
+          <p className="inline-notice">
+            这段转写需要核对，请在下方保留列表中编辑并复制。
+          </p>
+        ) : null}
         {view?.output ? <p>{outputs[view.output] ?? view.output}</p> : null}
       </div>
+      <DeferredTranscripts runtime={runtime} />
       <fieldset disabled={!ready || busy || active}>
         <legend>按键录音设置</legend>
         <label>
@@ -227,13 +300,50 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
             {(runtime.inspection?.snapshot.input?.devices ?? []).map(
               (device) => (
                 <option key={device.inputDeviceId} value={device.inputDeviceId}>
-                  {device.name}
+                  {device.name} · {device.inputDeviceId}
                 </option>
               ),
             )}
           </select>
         </label>
         <p className="field-hint">Voice 键需设为 F18。</p>
+        {combined ? (
+          <>
+            <label>
+              关联键盘
+              <select
+                aria-label="语音关联键盘"
+                value={draft.deviceId ?? ""}
+                onChange={(event) =>
+                  setDraft({ ...draft, deviceId: event.target.value || null })
+                }
+              >
+                <option value="">仅使用输入来源</option>
+                {(runtime.inspection?.snapshot.devices ?? []).map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.name} · {device.deviceId}
+                  </option>
+                ))}
+                {draft.deviceId &&
+                !runtime.inspection?.snapshot.devices.some(
+                  (device) => device.deviceId === draft.deviceId,
+                ) ? (
+                  <option value={draft.deviceId}>
+                    等待已关联键盘 · {draft.deviceId}
+                  </option>
+                ) : null}
+              </select>
+            </label>
+            <p className="field-hint">
+              选择同一台键盘，让语音键状态跟随键盘的连接与模式。
+            </p>
+            {view?.preferences.enabled && view.routeReady === false ? (
+              <p className="inline-notice" role="status">
+                等待关联键盘连接并读取当前模式，Voice 键暂未就绪。
+              </p>
+            ) : null}
+          </>
+        ) : null}
         <label>
           录音方式
           <select
@@ -242,14 +352,42 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
             onChange={(e) =>
               setDraft({
                 ...draft,
-                trigger: e.target.value as "hold" | "toggle",
+                trigger: e.target.value as VoicePreferences["trigger"],
               })
             }
           >
+            {combined ? (
+              <option value="combined">短按切换，长按松开结束</option>
+            ) : null}
             <option value="hold">按住录音，松开结束</option>
             <option value="toggle">点击开始，再次点击结束</option>
           </select>
         </label>
+        {combined && draft.trigger === "combined" ? (
+          <>
+            <label>
+              长按判定时间（毫秒）
+              <input
+                aria-label="长按判定时间（毫秒）"
+                type="number"
+                min={200}
+                max={2000}
+                step={50}
+                value={threshold}
+                onChange={(event) =>
+                  setDraft({
+                    ...draft,
+                    longPressThresholdMs: event.target.valueAsNumber,
+                  })
+                }
+              />
+            </label>
+            <p className="field-hint">
+              短按后开始录音，再短按结束；持续按住达到设定时间后开始录音，松开结束。可设为
+              200–2000 毫秒。
+            </p>
+          </>
+        ) : null}
         <label>
           识别语言
           <select
@@ -282,7 +420,7 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
               setDraft({ ...draft, autoInsert: e.target.checked })
             }
           />
-          按键录音结束后输入到原文本框
+          按键录音结束后输入到当前文本框
         </label>
         <label className="voice-check">
           <input
@@ -294,6 +432,7 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
         </label>
         <button
           className="primary-button"
+          disabled={combined && !validThreshold}
           onClick={() => run("voice.configure", draft)}
         >
           保存录音设置

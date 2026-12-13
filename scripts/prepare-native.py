@@ -35,7 +35,7 @@ if sys.platform == 'darwin':
         helper = root / f'src-tauri/target/native/{profile}/ahakey-input-monitor'
         helper.parent.mkdir(parents=True, exist_ok=True)
         temporary = helper.with_suffix('.next')
-        subprocess.run(['xcrun', 'swiftc', '-O', '-swift-version', '5', '-target', f'{architecture}-apple-macosx13.0', str(source), '-o', str(temporary)], check=True)
+        subprocess.run(['xcrun', 'swiftc', '-O', '-swift-version', '5', '-target', f'{architecture}-apple-macosx13.0', '-parse-as-library', str(source), str(source.with_name('HIDFunctionKeyBridge.swift')), '-o', str(temporary)], check=True)
         temporary.replace(helper)
     if not helper.is_file():
         raise SystemExit('Missing matching ahakey-input-monitor; set AHAKEY_INPUT_MONITOR_BINARY or place it beside the supplied Runtime.')
