@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { SettingsPanel } from "./features/settings/SettingsPanel";
+import { LeverPanel } from "./features/lever/LeverPanel";
+import { LeverFacts } from "./features/system/LeverFacts";
 import {
   DeviceDiscovery,
   DevicePicker,
@@ -165,6 +167,11 @@ function DeviceDetails({
             <p>{device.deviceId}</p>
           </details>
         ) : null}
+        <LeverFacts
+          key={`${runtime.generation}:${device?.deviceId}:${device?.information?.connectionId}`}
+          device={device}
+          runtime={runtime}
+        />
         {device ? (
           <button
             className="secondary-button"
@@ -452,7 +459,7 @@ export default function App() {
           online={online}
           onMode={setMode}
           onSelect={selectPart}
-          onLever={() => openSheet("device")}
+          onLever={() => selectPart("lever")}
         />
         <aside className="studio-inspector" aria-label="配置检查器">
           <div className="inspector-title">
@@ -502,6 +509,14 @@ export default function App() {
                     runtime={runtime}
                     controller={controller}
                     selection={{ mode, key: selectedKey }}
+                  />
+                ) : null}
+                {part === "lever" ? (
+                  <LeverPanel
+                    key={`${device.deviceId}:${mode}`}
+                    device={device}
+                    runtime={runtime}
+                    controller={controller}
                   />
                 ) : null}
                 {part === "settings" ? (
