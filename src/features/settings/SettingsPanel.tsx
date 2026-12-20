@@ -1,3 +1,5 @@
+import { LightEditor, hasControls } from "./DeviceControls";
+import { LightSummary } from "./LightSummary";
 import { readComponentForEditing } from "../../runtime/componentRead";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfigurationReadControl } from "../../components/ConfigurationReadControl";
@@ -32,6 +34,7 @@ export function SettingsPanel({
   device,
   runtime,
   controller,
+  selectedMode = 0,
 }: {
   device: Device;
   runtime: ClientView;
@@ -78,6 +81,9 @@ export function SettingsPanel({
     !readingDevice
       ? document.data
       : null;
+  const lights = current?.readback?.modes.find(
+    (item) => item.mode === selectedMode,
+  )?.lights;
   const observed = current ? readbackBrightness(current) : null;
   const draft = controller.workspace.settingsDrafts[device.deviceId];
   const field = draft?.fields.brightness;
@@ -296,7 +302,19 @@ export function SettingsPanel({
       <div className="section-heading">
         <span className="badge">{editing ? "编辑中" : "查看"}</span>
       </div>
-      <p className="field-hint">亮度为整机设置，四个模式共用。</p>
+      {!editing &&
+        (hasControls({ device, runtime }) ? (
+          <LightEditor
+            key={runtime.generation + ":" + device.information?.connectionId}
+            device={device}
+            runtime={runtime}
+            lights={lights}
+            mode={selectedMode}
+            brightness={observed}
+          />
+        ) : (
+          <LightSummary lights={lights} />
+        ))}
       <ConfigurationReadControl
         target={{ type: "brightness" }}
         runtime={runtime}
