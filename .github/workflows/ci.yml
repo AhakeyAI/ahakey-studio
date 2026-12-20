@@ -80,6 +80,8 @@ jobs:
     timeout-minutes: 45
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     defaults:
       run:
         working-directory: studio
@@ -102,11 +104,11 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
-          shared-key: studio-${{ runner.arch }}
+          shared-key: studio-ci-${{ runner.arch }}
           workspaces: |
             studio/src-tauri -> target
             ahakey-runtime-rust -> target
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Prepare resource directory for native tests
         run: mkdir -p src-tauri/resources/bin
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check

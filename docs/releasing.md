@@ -18,7 +18,7 @@ Runtime 的仓库和完整提交 SHA 保存在 [runtime-source.json](../runtime-
 
 [Studio Release](../.github/workflows/release.yml) 在推送 `v*` 标签时执行。每次都针对指定提交执行完整界面回归。仅当同一完整提交 SHA 在 main 上已通过 CI，才复用两种架构的原生检查，否则两者都会重新执行。两种架构的打包与必要的 CI 并行进行，签名、公证后挂载 DMG 验证所有组件、架构、签名团队、公证票据和 Gatekeeper。发布仍须等待 CI 与打包全部通过，再上传草稿 Release 并公开。
 
-Rust 的依赖下载与 target 目录按工具链、架构、依赖锁文件缓存。debug 与 release 的编译产物不同；首次 release 构建仍需编译对应优化版本，缓存未命中不会跳过检查。
+Rust 缓存按 CI 和打包用途、CPU 架构、工具链与依赖锁文件区分，覆盖 Studio 和固定版本的 Runtime。日常 CI 关闭 Rust 调试符号，保留调试断言。只有推送到 `main` 的 CI 和在 `main` 上手动发起的预览打包会写入各自的缓存。PR 和正式标签只读缓存，首次构建或依赖变更时仍需编译。
 
 手动运行工作流时：`release_tag` 留空且选择分支只构建预览包；选择版本标签或填写 `release_tag` 则发布该标签。重新打包时使用所选工作流版本的验证与发布脚本，应用与 Runtime 仍从原标签指定的提交构建，不移动标签或覆盖已有 Release。
 

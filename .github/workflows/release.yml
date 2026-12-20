@@ -116,11 +116,12 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
-          shared-key: studio-${{ runner.arch }}
+          shared-key: studio-package-${{ runner.arch }}
           workspaces: |
             studio/src-tauri -> target
             ahakey-runtime-rust -> target
-          save-if: ${{ github.event_name != 'pull_request' }}
+          # Warm release dependencies from a main preview, not from one-off tags.
+          save-if: ${{ github.ref == 'refs/heads/main' && !inputs.release_tag }}
       - run: npm ci && npm run build
       - run: mkdir -p src-tauri/resources/bin
       - name: Build pinned Runtime
