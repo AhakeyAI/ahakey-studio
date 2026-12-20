@@ -4,16 +4,22 @@ import {
   readVoicePlan,
   type SetupHarness,
 } from "./support/voice-setup-fixture";
+import { auditLayout } from "./support/visual-audit";
 import type { Harness } from "./support/runtime-fixture";
 
-test("first-use enable updates advanced settings without losing a local language draft", async ({
+test("first-use enable updates advanced settings without losing a local language draft", { tag: "@smoke" }, async ({
   page,
 }) => {
   await installVoiceSetup(page);
   await page.getByLabel("识别语言").selectOption("ja-JP");
   const setup = await readVoicePlan(page);
   await expect(setup.getByRole("row")).toHaveCount(5);
-  await setup.getByRole("button", { name: "按读取方案启用语音键" }).click();
+  await setup.getByRole("table").scrollIntoViewIfNeeded();
+  await auditLayout(page, "voice-first-use");
+  const enable = setup.getByRole("button", { name: "按读取方案启用语音键" });
+  await enable.scrollIntoViewIfNeeded();
+  await expect(enable).toBeInViewport();
+  await enable.click();
   await expect(
     setup.getByText(/四模式方案已保存，语音键处理已开启/),
   ).toBeVisible();
@@ -300,22 +306,6 @@ test("legacy global dictation preserves four modes without requesting Speech per
           m.route.settings.preset === "systemDictation",
       ),
   ).toBe(true);
-});
-
-test("the four-mode guide fits the dialog and keeps its save action reachable", async ({
-  page,
-}) => {
-  await installVoiceSetup(page);
-  const setup = await readVoicePlan(page);
-  const { auditLayout } = await import("./support/visual-audit");
-  await setup.getByRole("table").scrollIntoViewIfNeeded();
-  await auditLayout(page, "voice-first-use");
-  await setup
-    .getByRole("button", { name: "按读取方案启用语音键" })
-    .scrollIntoViewIfNeeded();
-  await expect(
-    setup.getByRole("button", { name: "按读取方案启用语音键" }),
-  ).toBeInViewport();
 });
 
 test("a lost activation reply requires readback without declaring the input disabled or replaying", async ({

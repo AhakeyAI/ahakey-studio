@@ -23,7 +23,6 @@ export type DiscoveryHarness = {
 export async function installDiscoveryRuntime(page: Page) {
   await page.addInitScript(
     ({ a, b }) => {
-      localStorage.setItem("ahakey.studio.setup.v1", "seen");
       const w = window as unknown as {
         isTauri: boolean;
         __TAURI_INTERNALS__: any;
@@ -175,6 +174,7 @@ export async function installDiscoveryRuntime(page: Page) {
         transformCallback: () => ++callback,
         unregisterCallback() {},
         async invoke(command: string, args: any) {
+          if (command === "island_control") return { enabled: args.enabled ?? true, route: null };
           if (command.startsWith("plugin:event|")) return 0;
           if (command === "runtime_watch") {
             listeners.set(args.listenerId, args.channel);

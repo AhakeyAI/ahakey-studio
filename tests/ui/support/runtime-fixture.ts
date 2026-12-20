@@ -9,12 +9,17 @@ import type {
   LeverEdit,
   LeverPosition,
   ConfigurationDocument,
+  ConfigurationRead,
   KeymapRequest,
   Operation,
   ReadTarget,
 } from "../../../src/runtime/types";
 
 export type Harness = {
+  publishCapabilities(
+    methods: string[],
+    patch: Partial<NonNullable<ClientView["inspection"]>["snapshot"]>,
+  ): void;
   updateAhaType(patch: Partial<AhaTypeView>): void;
   accountRequests: AhaTypeRequest[];
   copiedPaymentLinks: string[];
@@ -178,6 +183,8 @@ export async function installRuntime(
         transformCallback: () => ++callback,
         unregisterCallback: () => {},
         invoke: async (command: string, args: any) => {
+          if (command === "island_control")
+            return { enabled: args.enabled ?? true, route: null };
           if (command.startsWith("plugin:event|")) return 0;
           if (command === "plugin:clipboard-manager|write_text") {
             w.studioTest.copiedPaymentLinks.push(args.text);
@@ -329,7 +336,7 @@ export async function installRuntime(
               state.document.readback?.device
             )
               state.document.readback.device.brightnessPercent = null;
-            const read = {
+            const read: ConfigurationRead = {
               requestId: crypto.randomUUID(),
               target: structuredClone(target),
               status: "reading",
@@ -412,6 +419,11 @@ export async function installRuntime(
         },
       };
       w.studioTest = {
+        publishCapabilities(methods, patch) {
+          view.inspection!.methods.push(...methods);
+          Object.assign(view.inspection!.snapshot, patch);
+          publish();
+        },
         accountRequests: [],
         copiedPaymentLinks: [],
         completePayment() {

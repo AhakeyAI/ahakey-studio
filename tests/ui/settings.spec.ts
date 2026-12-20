@@ -1,11 +1,5 @@
 import { auditLayout } from "./support/visual-audit";
 import { test, expect, type Page } from "@playwright/test";
-// Existing-user workspace fixture; first-install behavior is covered separately.
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
-});
 
 async function install(
   page: Page,
@@ -190,6 +184,7 @@ async function install(
         transformCallback: () => ++callback,
         unregisterCallback: () => {},
         invoke: async (command: string, args: any) => {
+          if (command === "island_control") return { enabled: args.enabled ?? true, route: null };
           if (command.startsWith("plugin:event|")) return 0;
           if (command === "runtime_service_status")
             return {
@@ -304,7 +299,7 @@ async function install(
 }
 async function editor(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.getByRole("button", { name: "灯条与亮度", exact: true }).click();
   await page.getByRole("button", { name: "修改", exact: true }).click();
 }
 const brightness = (page: Page) =>
@@ -312,7 +307,7 @@ const brightness = (page: Page) =>
 const write = (page: Page) =>
   page.getByRole("button", { name: "写入键盘", exact: true });
 
-test("brightness has native view/edit, mode exit, persistent drafts and scoped confirmed writes", async ({
+test("brightness has native view/edit, mode exit, persistent drafts and scoped confirmed writes", { tag: "@smoke" }, async ({
   page,
 }) => {
   await install(page, { readable: true });
@@ -347,9 +342,8 @@ test("brightness has native view/edit, mode exit, persistent drafts and scoped c
     page.getByText("设备当前亮度：57%", { exact: true }),
   ).toBeVisible();
   await auditLayout(page, "brightness-inspector");
-  await page.screenshot({ path: "test-results/brightness-inspector.png" });
   await page.reload();
-  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.getByRole("button", { name: "灯条与亮度", exact: true }).click();
   expect(
     await page.evaluate(
       () =>
@@ -435,7 +429,7 @@ test("ACK-only completion leaves a durable draft and displays the lower confirma
   ).toBeVisible();
   await page.getByRole("button", { name: "完成编辑", exact: true }).click();
   await page.reload();
-  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.getByRole("button", { name: "灯条与亮度", exact: true }).click();
   await page.getByRole("button", { name: "修改", exact: true }).click();
   await expect(brightness(page)).toHaveValue("57");
   expect(
@@ -492,7 +486,7 @@ test("unknown baseline only permits explicit legacy override when readback is un
   await install(page);
   await page.goto("/");
   await page.evaluate(() => (window as any).fieldsTest.legacy());
-  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.getByRole("button", { name: "灯条与亮度", exact: true }).click();
   await page.getByRole("button", { name: "修改", exact: true }).click();
   await brightness(page).fill("57");
   await write(page).click();
@@ -521,7 +515,7 @@ test("hardware read keeps drafts and disables writes until it finishes; failed r
   await expect(page.getByText("正在从设备读取，第 1 / 3 次")).toBeVisible();
   await expect(write(page)).toBeDisabled();
   await page.reload();
-  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.getByRole("button", { name: "灯条与亮度", exact: true }).click();
   await page.evaluate(() => (window as any).fieldsTest.finishRead(true));
   await page.getByRole("button", { name: "重试设备读取", exact: true }).click();
   expect(
@@ -541,7 +535,7 @@ test("unsupported Runtime retains data and disables the new editor", async ({
 }) => {
   await install(page, { supported: false });
   await page.goto("/");
-  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.getByRole("button", { name: "灯条与亮度", exact: true }).click();
   await expect(
     page.getByText("请更新配套 Runtime 后编辑亮度。", { exact: true }),
   ).toBeVisible();
@@ -566,7 +560,7 @@ test("paused brightness task resumes by original id and preserves a newer local 
     sheet.getByRole("button", { name: "核验并继续配置", exact: true }),
   ).toBeEnabled();
   await sheet.getByRole("button", { name: "完成", exact: true }).click();
-  await page.getByRole("button", { name: "灯条亮度", exact: true }).click();
+  await page.getByRole("button", { name: "灯条与亮度", exact: true }).click();
   await page.getByRole("button", { name: "修改", exact: true }).click();
   await brightness(page).fill("61");
   await page.getByRole("button", { name: /^任务记录/ }).click();

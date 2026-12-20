@@ -6,7 +6,6 @@ async function enable(page: Page) {
   await page.evaluate(() => (window as unknown as { studioTest: Harness }).studioTest.updateVoice({ routes: {} }));
 }
 async function setup(page: Page) {
-  await page.addInitScript(() => localStorage.setItem("ahakey.studio.setup.v1", "seen"));
   await installRuntime(page, false, 2, false, true);
   await page.goto("/");
   await expect(page.getByText("已知 16 / 16 个键位", { exact: true })).toBeVisible();
@@ -17,14 +16,14 @@ const requests = (page: Page) => page.evaluate(() => (window as unknown as { stu
 test("Voice preset and policy persist as a scoped draft and commit with its key", async ({ page }) => {
   await setup(page);
   await page.getByRole("button", { name: "修改", exact: true }).click();
-  await page.getByLabel("语音预设", { exact: true }).selectOption("appTranscription");
+  await page.getByRole("radio", { name: "AhaType 转写" }).check();
   await page.getByLabel("当前模式长按阈值").fill("750");
   await auditLayout(page, "voice-preset-app");
   await page.reload();
   await expect(page.getByText("已知 16 / 16 个键位", { exact: true })).toBeVisible();
   await enable(page);
   await page.getByRole("button", { name: "修改", exact: true }).click();
-  await expect(page.getByLabel("语音预设", { exact: true })).toHaveValue("appTranscription");
+  await expect(page.getByRole("radio", { name: "AhaType 转写" })).toBeChecked();
   await expect(page.getByLabel("当前模式长按阈值")).toHaveValue("750");
   await page.getByRole("button", { name: "写入键盘", exact: true }).click();
   const sent = (await requests(page))[0];
@@ -60,7 +59,7 @@ test("host baseline stays frozen when another client changes the applied policy"
   await page.evaluate(route => (window as unknown as { studioTest: Harness }).studioTest.updateVoice({ routes: { "mock-x1": { "2": route } } }), route);
   await page.getByRole("button", { name: "修改", exact: true }).click();
   await page.evaluate(route => (window as unknown as { studioTest: Harness }).studioTest.updateVoice({ routes: { "mock-x1": { "2": route } } }), { ...route, settings: { ...route.settings, policy: { ...route.settings.policy, longPressThresholdMs: 1200 } } });
-  await page.getByLabel("语音预设", { exact: true }).selectOption("appTranscription");
+  await page.getByRole("radio", { name: "AhaType 转写" }).check();
   await page.getByRole("button", { name: "写入键盘", exact: true }).click();
   expect((await requests(page))[0].voice?.baseline).toEqual(route);
 });
@@ -68,7 +67,7 @@ test("host baseline stays frozen when another client changes the applied policy"
 test("a reviewed host conflict updates only the baseline and requires another explicit write", async ({ page }) => {
   await setup(page);
   await page.getByRole("button", { name: "修改", exact: true }).click();
-  await page.getByLabel("语音预设", { exact: true }).selectOption("appTranscription");
+  await page.getByRole("radio", { name: "AhaType 转写" }).check();
   await page.getByLabel("当前模式长按阈值").fill("850");
   await page.getByRole("button", { name: "写入键盘", exact: true }).click();
   const current = { settings: { preset: "custom" as const, policy: { shortPressAhaType: false, longPressAhaType: false, longPressThresholdMs: 500 } }, action: { type: "shortcut" as const, modifiers: [], keyCode: 4 } };

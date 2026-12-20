@@ -2,9 +2,6 @@ import { auditLayout } from "./support/visual-audit";
 import { test, expect } from "@playwright/test";
 import { installRuntime, type Harness } from "./support/runtime-fixture";
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
   await installRuntime(page, false, 0, false, true);
   await page.goto("/");
   await expect(

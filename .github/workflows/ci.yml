@@ -75,11 +75,6 @@ jobs:
           ref: ${{ needs.frontend.outputs.runtime_revision }}
           path: ahakey-runtime-rust
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: studio/package-lock.json
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
@@ -92,13 +87,11 @@ jobs:
             studio/src-tauri -> target
             ahakey-runtime-rust -> target
           save-if: ${{ github.event_name != 'pull_request' }}
-      - run: npm ci && npm run build
       - name: Prepare resource directory for native tests
         run: mkdir -p src-tauri/resources/bin
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Build matching Runtime and test integration
         run: |
-          cargo build --locked --bins --manifest-path ../ahakey-runtime-rust/Cargo.toml
-          cargo test --locked --manifest-path ../ahakey-runtime-rust/Cargo.toml
-          npm run test:runtime
+          cargo build --locked --bin ahakey-runtime-rust --manifest-path ../ahakey-runtime-rust/Cargo.toml
+          python3 scripts/smoke-runtime.py

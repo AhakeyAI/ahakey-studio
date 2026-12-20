@@ -58,7 +58,7 @@ test("later discovery preserves selection and reload; missing selection never si
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "修改", exact: true }),
-  ).toHaveCount(0);
+  ).toBeDisabled();
   await expect(picker(page)).toHaveValue(b);
   await page.reload();
   await expect(
@@ -71,7 +71,7 @@ test("later discovery preserves selection and reload; missing selection never si
   await expect(page.locator(".key-value-summary")).toContainText("voice-a");
 });
 
-test("switching devices keeps independent drafts and only writes the selected keyboard", async ({
+test("switching devices keeps independent drafts and only writes the selected keyboard", { tag: "@smoke" }, async ({
   page,
 }) => {
   await devices(page, [a, b]);

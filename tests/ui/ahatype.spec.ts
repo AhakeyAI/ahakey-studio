@@ -2,14 +2,12 @@ import { test, expect } from "@playwright/test";
 import { type Harness } from "./support/runtime-fixture";
 import { auditLayout } from "./support/visual-audit";
 import { setup, login } from "./support/ahatype-fixture";
-test("cloud save opens account and keeps the scoped Voice draft through login", async ({
+test("cloud save opens account and keeps the scoped Voice draft through login", { tag: "@smoke" }, async ({
   page,
 }) => {
   await setup(page);
   await page.getByRole("button", { name: "修改", exact: true }).click();
-  await page
-    .getByLabel("语音预设", { exact: true })
-    .selectOption("appTranscription");
+  await page.getByRole("radio", { name: "AhaType 转写" }).check();
   await page.getByLabel("当前模式长按阈值").fill("800");
   await page.getByLabel("短按使用 AhaType 整理").check();
   await page.getByRole("button", { name: "写入键盘", exact: true }).click();

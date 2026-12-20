@@ -1,3 +1,4 @@
+import { capture } from "./support/visual-audit";
 import { test, expect, type Page } from "@playwright/test";
 import {
   installVoiceSetup,
@@ -188,10 +189,7 @@ test("four original actions require explicit confirmation; publication locks voi
     panel.getByRole("button", { name: "写入键盘", exact: true }),
   ).toBeDisabled();
   await panel.getByRole("checkbox").check();
-  await page.screenshot({
-    path: "test-results/design-voice-initialization.png",
-    fullPage: true,
-  });
+  await capture(page, "design-voice-initialization", true);
   await panel.getByRole("button", { name: "写入键盘", exact: true }).click();
   await expect(panel.getByText(/正在建立并核对/)).toBeVisible();
   await expect(

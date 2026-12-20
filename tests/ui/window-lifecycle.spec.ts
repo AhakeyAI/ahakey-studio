@@ -5,9 +5,6 @@ import { installWindowLifecycle } from "./support/window-fixture";
 test("close releases the WebView and a recreated page restores drafts without writes", async ({
   page,
 }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
   await installRuntime(page);
   await installWindowLifecycle(page);
   await page.goto("/");

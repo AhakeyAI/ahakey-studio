@@ -1,3 +1,4 @@
+import { capture } from "./support/visual-audit";
 import { test, expect } from "@playwright/test";
 import { installRuntime, type Harness } from "./support/runtime-fixture";
 import type { DeviceInformation } from "../../src/runtime/types";
@@ -25,9 +26,6 @@ const info: DeviceInformation = {
 };
 test.beforeEach(async ({ page }) => {
   await installRuntime(page);
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
   await page.goto("/");
   await page.evaluate(
     (info) =>
@@ -43,7 +41,7 @@ test.beforeEach(async ({ page }) => {
     page.getByRole("button", { name: "修改", exact: true }),
   ).toBeEnabled();
 });
-test("native edit records a shortcut, preserves draft across components, and clears only after verified write", async ({
+test("native edit records a shortcut, preserves draft across components, and clears only after verified write", { tag: "@smoke" }, async ({
   page,
 }) => {
   await page.keyboard.press("Control+e");
@@ -64,7 +62,7 @@ test("native edit records a shortcut, preserves draft across components, and cle
   await expect(
     upper.getByRole("combobox", { name: "按键", exact: true }),
   ).toHaveValue("14");
-  await page.screenshot({ path: "test-results/lever-editor.png" });
+  await capture(page, "lever-editor");
   await page.getByRole("button", { name: "返回", exact: true }).click();
   await page.getByRole("tab", { name: "Codex", exact: true }).click();
   await expect(

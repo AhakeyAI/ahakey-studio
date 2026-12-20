@@ -1,9 +1,7 @@
+import { capture } from "./support/visual-audit";
 import { test, expect, type Page } from "@playwright/test";
 import { installRuntime } from "./support/runtime-fixture";
 async function setup(page: Page) {
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
   await installRuntime(page);
   await page.addInitScript(() => {
     const w = window as any;
@@ -136,9 +134,7 @@ test("ambiguous transcript preserves prior words and saves review before copy", 
     .getByRole("dialog", { name: "语音输入" })
     .getByRole("button", { name: "复制核对后的文字" })
     .scrollIntoViewIfNeeded();
-  await page.screenshot({
-    path: "test-results/design-voice-transcript-review.png",
-  });
+  await capture(page, "design-voice-transcript-review");
   await page
     .getByRole("dialog", { name: "语音输入" })
     .getByRole("button", { name: "复制核对后的文字" })

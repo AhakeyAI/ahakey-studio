@@ -19,9 +19,6 @@ export type SetupHarness = {
   releaseApply(): void;
 };
 export async function installVoiceSetup(page: Page, systemOnly = false) {
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
   await installRuntime(page, false, 0, false, true);
   await page.addInitScript(
     ({ systemOnly }) => {

@@ -3,7 +3,6 @@ import { installWindowLifecycle } from "./support/window-fixture";
 import { auditLayout } from "./support/visual-audit";
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem("ahakey.studio.setup.v1", "seen");
     const w = window as any,
       states = ["working", "waiting", "done"];
     const targets = [0, 1, 2, 3]
@@ -42,6 +41,7 @@ test.beforeEach(async ({ page }) => {
         protocol: { major: 1, minor: 0 },
         methods: [
           "oled.edit",
+          "resource.preview",
           "resource.limitFrames",
           "oled.get",
           "configuration.get",
@@ -118,6 +118,8 @@ test.beforeEach(async ({ page }) => {
       transformCallback: () => ++callback,
       unregisterCallback: () => {},
       invoke: async (command: string, args: any) => {
+        if (command === "island_control")
+          return { enabled: args.enabled ?? true, route: null };
         if (command.startsWith("plugin:event|")) return 0;
         if (command === "runtime_service_status")
           return {
@@ -151,6 +153,14 @@ test.beforeEach(async ({ page }) => {
           };
           state.resources[r.resourceId] = r;
           return structuredClone(r);
+        }
+        if (command === "runtime_preview_resource") {
+          return {
+            resourceId: args.resourceId,
+            rgb565: "f800".repeat(
+              160 * 80 * state.resources[args.resourceId].frameCount,
+            ),
+          };
         }
         if (command === "runtime_limit_resource") {
           state.derived.push(args);
@@ -224,7 +234,7 @@ test.beforeEach(async ({ page }) => {
 async function open(page: Page) {
   await installWindowLifecycle(page);
   await page.goto("/");
-  await page.getByRole("button", { name: "屏幕画面", exact: true }).click();
+  await page.getByRole("button", { name: "LCD 屏幕", exact: true }).click();
   await page.getByRole("button", { name: "修改", exact: true }).click();
 }
 async function file(page: Page, name = "oled.png") {
@@ -246,9 +256,9 @@ async function write(page: Page) {
   ).toBeVisible();
   await page.getByRole("button", { name: "确认写入", exact: true }).click();
 }
-test("three states keep independent drafts, derive default artwork and verify each receipt", async ({
+test("three states keep independent drafts, derive default artwork and verify each receipt", { tag: "@smoke" }, async ({
   page,
-}, testInfo) => {
+}) => {
   await open(page);
   await file(page, "working.png");
   await page.getByRole("button", { name: "等待处理画面", exact: true }).click();
@@ -262,7 +272,6 @@ test("three states keep independent drafts, derive default artwork and verify ea
     page.getByRole("button", { name: "写入键盘", exact: true }),
   ).toBeInViewport({ ratio: 1 });
   await auditLayout(page, "screen-three-states");
-  await page.screenshot({ path: testInfo.outputPath("screen-editor.png") });
   await write(page);
   const req = await page.evaluate(() => (window as any).oledTest.requests[0]);
   expect(req.items.map((i: any) => i.target)).toEqual([
@@ -509,7 +518,7 @@ test("old device-only artwork remains unassigned until a state is explicitly cho
     w.oledPublish();
   });
   await page.reload();
-  await page.getByRole("button", { name: "屏幕画面", exact: true }).click();
+  await page.getByRole("button", { name: "LCD 屏幕", exact: true }).click();
   await page.getByRole("button", { name: "修改", exact: true }).click();
   await expect(page.getByText(/尚未指定画面/)).toBeVisible();
   await expect(page.getByText(/个画面槽位待写入/)).toHaveCount(0);
@@ -524,4 +533,32 @@ test("old device-only artwork remains unassigned until a state is explicitly cho
     mode: 0,
     state: "waiting",
   });
+});
+
+test("RGB565 playback uses prepared frames and clearing stays local", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(() => {
+    (window as any).sourceFrames = 3;
+  });
+  await file(page);
+  await page.getByRole("button", { name: "预览画面", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "预览屏幕画面" });
+  await expect(dialog).toContainText("/ 3 帧");
+  const pixel = await dialog
+    .locator("canvas")
+    .evaluate((c) =>
+      Array.from(
+        (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1)
+          .data,
+      ),
+    );
+  expect(pixel).toEqual([255, 0, 0, 255]);
+  await dialog.getByRole("button", { name: "完成" }).click();
+  await page.getByRole("button", { name: "清空本地素材" }).click();
+  await expect(page.getByText(/个画面槽位待写入/)).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).oledTest.requests)).toEqual(
+    [],
+  );
 });

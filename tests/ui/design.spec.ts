@@ -5,9 +5,6 @@ import { auditLayout } from "./support/visual-audit";
 test("all workspace pages use readable type and fit the desktop viewport", async ({
   page,
 }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
   await installRuntime(page);
   await page.setViewportSize({ width: 1120, height: 800 });
   await page.goto("/");
@@ -27,7 +24,7 @@ test("all workspace pages use readable type and fit the desktop viewport", async
   await page.getByRole("button", { name: "灯条与亮度", exact: true }).click();
   await auditLayout(page, "settings");
   await page
-    .getByText("亮度为整机设置，四个模式共用。", { exact: true })
+    .getByRole("button", { name: "修改", exact: true })
     .scrollIntoViewIfNeeded();
   await auditLayout(page, "settings-bottom");
   for (const [button, name] of [

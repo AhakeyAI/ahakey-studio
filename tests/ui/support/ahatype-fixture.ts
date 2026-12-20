@@ -1,9 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { installRuntime, type Harness } from "./runtime-fixture";
 export async function setup(page: Page) {
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
   await installRuntime(page, false, 2, false, true);
   await page.goto("/");
   await expect(

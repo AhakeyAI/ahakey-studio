@@ -10,6 +10,7 @@
     "tauri": "python3 scripts/tauri.py",
     "check": "tsc --noEmit",
     "test": "vitest run src",
+    "test:quick": "npm test && playwright test --grep @smoke",
     "test:ui": "playwright test",
     "test:runtime": "python3 scripts/smoke-runtime.py",
     "prepare:native": "python3 scripts/prepare-native.py",

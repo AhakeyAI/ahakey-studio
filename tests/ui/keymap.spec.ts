@@ -1,11 +1,6 @@
 import { auditLayout } from "./support/visual-audit";
 import { test, expect, type Page } from "@playwright/test";
 import { installRuntime, type Harness } from "./support/runtime-fixture";
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
-});
 const key = (page: Page) =>
   page.getByRole("combobox", { name: "按键", exact: true });
 const modify = (page: Page) =>
@@ -55,7 +50,7 @@ test("view precedes editing and switching components preserves drafts", async ({
   await auditLayout(page, "keymap-populated");
 });
 
-test("single-key write freezes action and description and offers continue or finish", async ({
+test("single-key write freezes action and description and offers continue or finish", { tag: "@smoke" }, async ({
   page,
 }) => {
   await installRuntime(page);
@@ -209,6 +204,9 @@ test("legacy overwrite requires confirmation and ACK-only completion keeps the d
   await write(page);
   const dialog = page.getByRole("dialog", { name: "当前键位尚未核对" });
   await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "返回读取", exact: true }),
+  ).toBeFocused();
   expect(await requests(page)).toEqual([]);
   await dialog
     .getByRole("button", { name: "确认覆盖此按键", exact: true })

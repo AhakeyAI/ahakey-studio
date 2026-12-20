@@ -1,3 +1,4 @@
+import { capture } from "./support/visual-audit";
 import { test, expect } from "@playwright/test";
 import { installRuntime, type Harness } from "./support/runtime-fixture";
 import type { DeviceInformation } from "../../src/runtime/types";
@@ -29,9 +30,6 @@ const information: DeviceInformation = {
 };
 test.beforeEach(async ({ page }) => {
   await installRuntime(page);
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
 });
 test("physical upper position remains upper when its action is a shortcut", async ({
   page,
@@ -58,7 +56,7 @@ test("physical upper position remains upper when its action is a shortcut", asyn
   await expect(
     dialog.locator('[aria-label="拨杆绑定"] > div').nth(1),
   ).toHaveText("下档自动批准");
-  await page.screenshot({ path: "test-results/lever-bindings.png" });
+  await capture(page, "lever-bindings");
   await page.keyboard.press("Escape");
   await page.evaluate(() =>
     (window as any as { studioTest: Harness }).studioTest.updateDevice({

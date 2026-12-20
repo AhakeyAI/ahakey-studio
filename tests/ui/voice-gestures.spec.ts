@@ -8,9 +8,6 @@ type VoiceHarness = {
   update(patch: Partial<VoiceView>): void;
 };
 async function setup(page: Page, legacy = false) {
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
   await installRuntime(page);
   await page.addInitScript(
     ({ legacy }) => {

@@ -1,12 +1,6 @@
 import { installWindowLifecycle } from "./support/window-fixture";
-import { auditLayout } from "./support/visual-audit";
+import { auditLayout, capture } from "./support/visual-audit";
 import { test, expect, type Page } from "@playwright/test";
-// Existing-user workspace fixture; first-install behavior is covered separately.
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
-});
 
 async function install(page: Page) {
   await page.addInitScript(() => {
@@ -158,6 +152,8 @@ async function install(page: Page) {
       transformCallback: () => 1,
       unregisterCallback: () => {},
       invoke: async (command: string, args: any) => {
+        if (command === "island_control")
+          return { enabled: args.enabled ?? true, route: null };
         if (command.startsWith("plugin:event|")) return 0;
         if (command === "runtime_watch") {
           listeners.set(args.listenerId, args.channel);
@@ -245,7 +241,7 @@ async function install(page: Page) {
     };
   });
 }
-test("voice recording is explicit, stop targets the original session, and reload restores the result", async ({
+test("voice recording is explicit, stop targets the original session, and reload restores the result", { tag: "@smoke" }, async ({
   page,
 }) => {
   await install(page);
@@ -279,7 +275,7 @@ test("voice recording is explicit, stop targets the original session, and reload
   await page.evaluate(() =>
     (window as any).featuresTest.final("这是一段转写结果"),
   );
-  await page.screenshot({ path: "test-results/voice-input.png" });
+  await capture(page, "voice-input");
   await page.reload();
   await page.getByRole("button", { name: /^语音输入/ }).click();
   await expect(page.getByRole("textbox", { name: "语音转写结果" })).toHaveValue(
@@ -298,14 +294,12 @@ test("removed AI page stays hidden and the physical lever opens its inspector", 
   await expect(
     page.getByRole("button", { name: "AI 编程联动", exact: true }),
   ).toHaveCount(0);
-  for (const name of [/^拨杆/]) {
-    await page.getByRole("button", { name }).click();
-    await expect(page.getByRole("dialog")).toContainText("设备信息");
-    await expect(
-      page.getByRole("radiogroup", { name: "审批方式" }),
-    ).toHaveCount(0);
-    await page.keyboard.press("Escape");
-  }
+  await page.getByRole("button", { name: /^拨杆/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("设备信息");
+  await expect(page.getByRole("radiogroup", { name: "审批方式" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "配置拨杆", exact: true }).click();
   await expect(
     page.getByRole("complementary", { name: "配置检查器" }),
@@ -315,7 +309,7 @@ test("removed AI page stays hidden and the physical lever opens its inspector", 
   ).toHaveLength(0);
 });
 
-test("Codex connection requires confirmation and a real event before reporting receipt", async ({
+test("Codex connection requires confirmation and a real event before reporting receipt", { tag: "@smoke" }, async ({
   page,
 }) => {
   await install(page);
@@ -344,31 +338,28 @@ test("Codex connection requires confirmation and a real event before reporting r
   await expect(card).toContainText("尚未连接 Codex");
 });
 
-test("fresh install opens setup and dismissal persists without enabling features", async ({
-  page,
-}) => {
-  await install(page);
-  await page.addInitScript(() => {
-    if (!sessionStorage.getItem("fresh-setup-visited")) {
-      localStorage.removeItem("ahakey.studio.setup.v1");
-      sessionStorage.setItem("fresh-setup-visited", "true");
-    }
+test.describe("First launch", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  test("fresh install opens setup and dismissal persists without enabling features", { tag: "@smoke" }, async ({
+    page,
+  }) => {
+    await install(page);
+    await page.goto("/");
+    await expect(page.getByRole("dialog")).toContainText("开始使用 AhaKey");
+    await capture(page, "first-run-setup");
+    await page.getByRole("button", { name: "连接开发工具" }).click();
+    await expect(
+      page.getByRole("region", { name: "Codex 接入" }),
+    ).toContainText("尚未连接 Codex");
+    expect(
+      await page.evaluate(() => (window as any).featuresTest.calls),
+    ).toHaveLength(0);
+    await page.getByRole("button", { name: "稍后设置" }).click();
+    await page.reload();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("button", { name: "新手引导" }).click();
+    await expect(page.getByRole("dialog")).toContainText("开始使用 AhaKey");
   });
-  await page.goto("/");
-  await expect(page.getByRole("dialog")).toContainText("开始使用 AhaKey");
-  await page.screenshot({ path: "test-results/first-run-setup.png" });
-  await page.getByRole("button", { name: "连接开发工具" }).click();
-  await expect(page.getByRole("region", { name: "Codex 接入" })).toContainText(
-    "尚未连接 Codex",
-  );
-  expect(
-    await page.evaluate(() => (window as any).featuresTest.calls),
-  ).toHaveLength(0);
-  await page.getByRole("button", { name: "稍后设置" }).click();
-  await page.reload();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("button", { name: "新手引导" }).click();
-  await expect(page.getByRole("dialog")).toContainText("开始使用 AhaKey");
 });
 
 test("voice and setup remain readable through their full scroll areas", async ({

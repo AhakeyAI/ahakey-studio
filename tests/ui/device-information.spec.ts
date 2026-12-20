@@ -1,11 +1,9 @@
+import { capture } from "./support/visual-audit";
 import { test, expect } from "@playwright/test";
 import { installRuntime, type Harness } from "./support/runtime-fixture";
 import type { DeviceInformation } from "../../src/runtime/types";
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("ahakey.studio.setup.v1", "seen"),
-  );
   await installRuntime(page);
 });
 const information = (
@@ -52,7 +50,7 @@ test("device facts follow connection evidence and never retain a disconnected ke
   ).toBeVisible();
   await expect(dialog.getByText("未核对", { exact: true })).toBeVisible();
   await expect(dialog.getByText("未提供支持", { exact: true })).toBeVisible();
-  await page.screenshot({ path: "test-results/device-information.png" });
+  await capture(page, "device-information");
   // Even a legacy peer that leaves stale values in a disconnected event must
   // not make those values appear as current device facts.
   await page.evaluate(() =>
