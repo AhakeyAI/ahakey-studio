@@ -30,13 +30,16 @@ if __name__ == '__main__':
     runtime = json.loads((root / 'runtime-source.json').read_text())
     notes = f'''AhaKey Studio {args.tag}，支持 macOS 13 及以上。
 
-- 键位、亮度与按键描述编辑，LCD 图片和动画上传。
-- 语音输入、开发工具连接、后台 Runtime 管理和菜单栏常驻。
-- Apple Silicon 下载 `aarch64.dmg`，Intel Mac 下载 `x86_64.dmg`；打开后拖入“应用程序”。
+- 在键盘画布上编辑四个模式的按键、拨杆和灯效，批量更新 LCD 图片和动画。
+- 先核对四个模式的 Voice 绑定，确认后可设置为按住说话、松开转写。支持 AhaType 云端文字整理。
+- 在 Studio 中处理 Codex、Claude Code 与 Cursor 的单次审批，查看多任务状态和灵动岛提示。
+- 在「关于 AhaKey Studio」检查更新，下载并校验适合本机的安装包。
 
-安装包包含配套 Runtime、语音与输入组件，无需另装 Runtime。本版暂不支持应用内自动更新。
+Apple Silicon 请选择以 `aarch64.dmg` 结尾的文件，Intel Mac 请选择 `x86_64.dmg`。打开安装包后将应用拖入「应用程序」。安装包已包含 Runtime、语音与输入组件。
 
-Runtime 源码：[{runtime['revision'][:7]}](https://github.com/{runtime['repository']}/commit/{runtime['revision']})。
+固件升级和恢复出厂设置会写入键盘，操作前请备份配置并确认设备型号和供电。[本版验证范围与已知限制](https://github.com/AhakeyAI/ahakey-studio/blob/{args.tag}/docs/macos-809-parity.md)
+
+本版包含 [Runtime {runtime['revision'][:7]}](https://github.com/{runtime['repository']}/commit/{runtime['revision']})。
 '''
     with tempfile.TemporaryDirectory(prefix='ahakey-release-') as temporary:
         body = Path(temporary) / 'notes.md'

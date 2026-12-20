@@ -2,6 +2,8 @@
 
 AhaKey Runtime 的桌面端，基于 Tauri 2、React 19 和 TypeScript。设备连接与事务执行由独立 Rust Runtime 持有；Studio 负责编辑、确认和任务呈现。
 
+[macOS Build 809 功能对照、验收记录和已知差异](docs/macos-809-parity.md)
+
 ## 开发
 
 需要 Node.js、Rust 和平台的 Tauri 构建依赖；macOS 使用 Xcode Command Line Tools。先构建相邻的 `ahakey-runtime-rust` 仓库，或通过 `AHAKEY_RUNTIME_BINARY` 指定 Runtime，并将匹配的 `ahakey-input-monitor` 放在同目录（也可用 `AHAKEY_INPUT_MONITOR_BINARY` 指定）。默认开发与打包命令从相邻 Runtime 源码构建 macOS 输入 helper，并构建 supervisor、核对架构和准备原生组件；Release 构建需要对应的 Release Runtime。
@@ -74,6 +76,12 @@ npm run test:runtime
 
 ## 检查与构建
 
+日常修改运行 `npm run test:quick`。它会运行前端单元测试和带 `@smoke` 的关键界面流程，覆盖首次启动、设备选择、配置写入、语音录入与接管、Codex 审批和后台重启。
+
+完整界面回归用 `npm run test:ui`。布局检查始终执行，默认只在失败时保存截图。要导出界面对照图，用 `STUDIO_SCREENSHOTS=1 npm run test:ui`，图片写入 `test-results/`。Playwright 下次运行会清空该目录。
+
+Studio CI 在 Linux 上构建前端并跑完整界面回归。两种架构的 macOS 任务运行 Tauri 测试和与指定版本 Runtime 的通信测试。Runtime 自身的全量测试在 Runtime 仓库执行。
+
 ```sh
 npm run check
 npm test
@@ -85,7 +93,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D w
 npm run tauri build -- --debug --bundles app
 ```
 
-首次运行界面测试需要 `npx playwright install chromium`。也可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 使用已有 Chrome。界面测试使用测试专用 Tauri bridge fixture；原生测试与 `test:runtime` 分别覆盖 socket 故障和实际 Runtime 协议。
+本机优先使用 Playwright 配套 Chromium，缺少时可使用“应用程序”中的 Google Chrome。也可运行 `npx playwright install chromium` 或设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定浏览器。界面测试使用测试专用 Tauri bridge fixture；原生测试与 `test:runtime` 分别覆盖 socket 故障和实际 Runtime 协议。
 
 `npm run test:service` 在临时目录中注册唯一的 Mock launchd job，验证控制端退出后存活、单实例、崩溃恢复、主动停止、重新打开、输入观察偏好持久化与启动参数、恢复预算。`npm run test:bundle` 在构建开发包后启动真实 Studio 窗口，使用独立 Mock Runtime 验证随包组件与退出后后台存活；测试结束清理会话任务。它们不会连接真实键盘。
 
@@ -93,12 +101,11 @@ npm run tauri build -- --debug --bundles app
 
 原生通信层已接入新增的 `configuration.patch`，支持独立亮度和指定键描述，联调覆盖原任务恢复及其他键位、灯效、OLED 不变。“亮度与描述”编辑页通过该接口提交修改。此方法依赖相邻 Runtime 仓库本次增量；旧 Runtime 不支持时不可退回整组覆盖写入。契约见 [字段级接口](../ahakey-runtime-rust/docs/configuration-patch-api.md)。
 
-## 后续实现
+## macOS 功能
 
-1. 更完整的素材编辑与动图制作。
-2. 继续补齐灯效字段补丁和真机故障恢复验收；键位、亮度与描述补丁、显式完整读回及按字段暂停/核验/续写已接入。
-3. 完成 macOS 语音与 AI Hook 的真人／真机验收，扩展 Claude Code／Cursor 一键接入。
-4. 保留配置的固件升级、性能稳定性验收及签名分发。
+- 从键盘画布进入快捷键录入、模式和待机、灯效预览、亮度及 LCD 画面编辑。
+- 从更多菜单进入四模式 Voice 接管、AI 联动与审批、重新连接设备、恢复出厂设置和固件升级。在关于页面检查应用更新、下载并校验安装包，在访达中显示或打开 DMG。
+- USB 升级窗口包含内置固件及本地 HEX 校验，默认保留配置。发布前仍需完成真机及断电恢复验收。
 
 2026-10-23 范围更新：按用户决定，旧 macOS Agent 的兼容、迁移、接管与回退不在本项目范围内。Studio 只对接 Rust Runtime。
 
@@ -122,20 +129,20 @@ Apache-2.0，见 [LICENSE](LICENSE)。
 
 2026-10-25 根据旧客户端 v0.2.0 (87) 的 57 张截图目录重做界面：顶部设备状态栏、四模式分段控件、可点击键盘画布、右侧配置面板与底部草稿状态栏。参考位于相邻 `AhakeyAI-desktop/design-reference/native-macos-2026-10-25/index.html`，截图仅用于设计对照，不随应用打包。
 
-点击按键、灯条或 LCD 可进入已有的键位、亮度/描述与素材编辑；连接设备及硬件切换模式时，画布与配置面板自动跟随；点击标签可查看其他模式，未写入草稿按模式保留，查看操作不会修改键盘运行模式。设备信息、任务记录、权限诊断、帮助中心与新手引导使用弹窗展示。AhaType 云端账户与拨杆绑定编辑已接入；灯效映射与固件升级仍未接入，界面不模拟这些能力或沿用旧 Agent 接管流程。
+点击按键、灯条或 LCD 可进入已有的键位、亮度/描述与素材编辑；连接设备及硬件切换模式时，画布与配置面板自动跟随；点击标签可查看其他模式，未写入草稿按模式保留，查看操作不会修改键盘运行模式。设备信息、任务记录、权限诊断、帮助中心与新手引导使用弹窗展示。设备设置支持灯效映射和预览。macOS 的固件升级窗口可选择内置固件或本地 HEX 文件。
 
-默认窗口 1280 × 820，最小 900 × 640。界面测试覆盖画布与编辑器模式一致性、仅确认后提交、断线草稿恢复、弹窗与键盘操作、最小窗口宽度。
+默认窗口 1180 × 712，最小 900 × 640。界面测试覆盖画布与编辑器模式一致性、仅确认后提交、断线草稿恢复、弹窗与键盘操作、最小窗口宽度。
 
 ### 语音输入与 AI 编程联动
 
-独立的“AI 编程联动”页面和顶部入口已移除；顶部拨杆指标打开设备信息，画布上的拨杆打开绑定编辑器。开发工具接入维护位于“新手引导”的“连接开发工具”步骤。
+在“设备信息”中管理状态钩子，在“AI 联动与审批”中录入实体按键、核对会话和处理单次请求。画布上的拨杆打开绑定编辑器。
 
 先在相邻 Runtime 仓库运行 `cargo build --bins --locked`，再启动或打包 Studio。原生准备脚本会构建并包含 `AhaKey Speech.app` 和 `ahakey-hook`。
 
 - 语音输入：Apple Speech 实时转写、按住／点击 F18 录音、原生悬浮窗、复制与原输入框自动粘贴。先启用后台输入观察并重启 Runtime，再请求麦克风／语音识别权限，选择当前输入设备并保存。自动粘贴另需辅助功能授权。试录只预览，不自动粘贴。
 - 开发工具接入：在新手引导中选择工具并安装用户级 Hook。Claude Code、Codex 支持审批请求，Cursor 支持 Shell 和 MCP 审批；Kimi Code 2.x 同步状态，审批仍在 Kimi 中处理。
 - Runtime 重启或设备重连后，根据稳定 HID 身份恢复语音，根据原 BLE 设备及模式恢复手动 AI 联动；无稳定身份的旧输入组件仍需重新选择。自动批准、会话和待审批不恢复。退出 Studio 后 Runtime 继续处理已启用的功能。
-- AhaType 云端账户、会员额度、微信充值与兑换已接入，短按/长按云端整理策略随 Voice 预设写入；状态驱动硬件灯光尚未接入。原生真人录音、输入输出、真实工具会话与实体拨杆仍需验收；真实云账户、微信支付和兑换同样需要发布前验收，UI 测试使用模拟数据。
+- AhaType 云端账户、会员额度、微信充值与兑换已接入，短按/长按云端整理策略随 Voice 预设写入；已启用的工具联动可以向键盘发送工作状态灯光命令。原生真人录音、输入输出、真实工具会话与实体拨杆仍需验收；真实云账户、微信支付和兑换同样需要发布前验收，UI 测试使用模拟数据。
 
 详细契约与验收清单见 [语音与 Hook](../ahakey-runtime-rust/docs/voice-and-hooks.md)。
 
