@@ -1,0 +1,9 @@
+Status Hook Icons Sources (All Color Variants)
+- claude, codex, copilot, workBuddy, antigravity, openClaw, deepSeekHarness, lobeHub:
+  @lobehub/icons-static-png (MIT) color PNGs (https://lobehub.com/icons)
+- kimi, cline, openCode, pi:
+  @lobehub/icons-static-svg (MIT) geometry with official brand color styling
+- cursor: official Cursor / Grok Build app icon
+- orca: official Orca app icon (see Orca-LICENSE.txt)
+- t3Code: official T3 Code brand mark
+- qwenWork, doubaoWork: official brand icons
