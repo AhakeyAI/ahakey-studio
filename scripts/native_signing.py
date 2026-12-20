@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 
 IDENTIFIERS = {
+    'wchisp': 'ai.ahakey.studio.wchisp',
     'ahakey-runtime-rust': 'ai.ahakey.runtime',
     'ahakey-runtime-supervisor': 'ai.ahakey.runtime.supervisor',
     'ahakey-input-monitor': 'ai.ahakey.runtime.input-monitor',

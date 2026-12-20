@@ -1,4 +1,5 @@
 """Launch the built macOS app with an isolated Mock Runtime, then verify its background owner survives."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,13 @@ speech=app/'Contents/Resources/bin/AhaKey Speech.app'
 hook=app/'Contents/Resources/bin/ahakey-hook'
 for path in [binary,runtime,supervisor,helper,hook,speech/'Contents/MacOS/ahakey-speech']:
     if not path.is_file():raise SystemExit(f'Build the debug app bundle first: missing {path}')
+flasher=runtime.parent/'FirmwareFlasher'
+for arch in ('arm64','x86_64'):
+    tool=flasher/'tools'/arch/'wchisp'
+    assert os.access(tool,os.X_OK)
+    subprocess.run(['/usr/bin/codesign','--verify','--strict',str(tool)],check=True)
+hex_file,=list((flasher/'firmware').glob('*.hex'))
+assert hashlib.sha256(hex_file.read_bytes()).hexdigest()=='f7df11438263aadedb5ad2c05e6f7162c66afc3d36193fac87d7399a7f25976e'
 info=plistlib.loads((app/'Contents/Info.plist').read_bytes())
 assert info.get('NSBluetoothAlwaysUsageDescription'), 'bundle must explain Bluetooth access'
 assert info['CFBundleIdentifier']=='ai.ahakey.studio'
@@ -60,6 +68,7 @@ with tempfile.TemporaryDirectory(prefix='ahakey-service-smoke-') as temporary:
             assert snapshot['snapshot']['devices'][0]['deviceId']=='mock-x1'
             assert 'voice.control' in snapshot['methods'] and 'hooks.configure' in snapshot['methods']
             assert snapshot['snapshot']['voice']['available'] is False
+            assert {'voice.handoff','device.control','hooks.select','hooks.decide','hooks.hostEvent','resource.preview'}.issubset(snapshot['methods'])
             assert snapshot['snapshot']['hooks']['preferences']['enabled'] is False
             subprocess.run([str(probe),'stop',str(directory),str(runtime),str(supervisor)],check=True,capture_output=True,timeout=55)
             assert not discovery.exists()

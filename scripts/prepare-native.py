@@ -83,4 +83,17 @@ for destination in [root / 'src-tauri/resources/bin', root / f'src-tauri/target/
         temporary.replace(target)
         if sys.platform == 'darwin':
             sign_component(target, identity, profile == 'release')
+    if sys.platform == 'darwin':
+        import hashlib
+        source_dir = root / 'src-tauri/macos/FirmwareFlasher'
+        for line in (source_dir / 'SOURCE_SHA256SUMS').read_text().splitlines():
+            digest, name = line.split()
+            if hashlib.sha256((source_dir / name).read_bytes()).hexdigest() != digest:
+                raise SystemExit(f'Firmware resource integrity error: {name}')
+        staged = destination / 'FirmwareFlasher'
+        shutil.copytree(source_dir, staged, dirs_exist_ok=True)
+        for arch in ('arm64', 'x86_64'):
+            tool = staged / 'tools' / arch / 'wchisp'
+            tool.chmod(0o755)
+            sign_component(tool, identity, profile == 'release')
 print(f'Staged Runtime, native helpers, and supervisor ({profile}).')
