@@ -1,10 +1,17 @@
 pub mod integrations;
+#[cfg(target_os = "macos")]
+mod island;
+mod release;
 pub mod resource_transfer;
 pub mod runtime_client;
 pub mod runtime_session;
 pub mod service;
+#[cfg(target_os = "macos")]
+mod status_hooks;
 pub mod supervisor;
 pub mod system;
+#[cfg(target_os = "macos")]
+mod terminal;
 #[cfg(desktop)]
 mod tray;
 
@@ -109,7 +116,7 @@ async fn runtime_hook_config(tool: String, app: tauri::AppHandle) -> Result<Valu
 
 #[tauri::command]
 async fn tool_integration(
-    tool: integrations::Tool,
+    tool: String,
     action: integrations::Action,
     app: tauri::AppHandle,
 ) -> Result<integrations::Status, ClientError> {
@@ -117,6 +124,21 @@ async fn tool_integration(
         .path()
         .home_dir()
         .map_err(|_| ClientError::new("TOOL_INTEGRATION_ERROR", "无法定位用户目录。"))?;
+    #[cfg(target_os = "macos")]
+    if matches!(
+        tool.as_str(),
+        "copilot" | "antigravity" | "openCode" | "cline" | "pi" | "openClaw" | "deepSeekHarness"
+    ) {
+        let entry = std::env::current_exe()
+            .map_err(|_| ClientError::new("TOOL_INTEGRATION_ERROR", "无法定位应用程序。"))?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            status_hooks::manage(&tool, action, &user_home, &entry)
+        })
+        .await
+        .map_err(|_| ClientError::new("TOOL_INTEGRATION_ERROR", "请刷新工具连接状态。"))?;
+    }
+    let tool: integrations::Tool = serde_json::from_value(Value::String(tool))
+        .map_err(|_| ClientError::new("INVALID_PARAMS", "未知工具。"))?;
     let env = match tool {
         integrations::Tool::Codex => Some("CODEX_HOME"),
         integrations::Tool::Claude => Some("CLAUDE_CONFIG_DIR"),
@@ -249,6 +271,15 @@ async fn runtime_scan_devices(
     bridge.client.scan_devices(generation).await
 }
 #[tauri::command]
+async fn runtime_device_control(
+    bridge: State<'_, RuntimeBridge>,
+    generation: u64,
+    request: Value,
+) -> Result<Value, ClientError> {
+    bridge.client.device_control(generation, request).await
+}
+
+#[tauri::command]
 async fn runtime_device_connection(
     generation: u64,
     device_id: String,
@@ -283,6 +314,17 @@ async fn runtime_edit_oled(
     bridge: State<'_, RuntimeBridge>,
 ) -> Result<Value, ClientError> {
     bridge.client.edit_oled(generation, request).await
+}
+#[tauri::command]
+async fn runtime_preview_resource(
+    generation: u64,
+    resource_id: String,
+    bridge: State<'_, RuntimeBridge>,
+) -> Result<Value, ClientError> {
+    bridge
+        .client
+        .preview_resource(generation, resource_id)
+        .await
 }
 #[tauri::command]
 async fn runtime_limit_resource(
@@ -368,8 +410,32 @@ async fn system_open_settings(pane: system::SettingsPane) -> Result<(), ClientEr
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn studio_firmware_open();
+    fn studio_firmware_busy() -> bool;
+}
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn firmware_open() {
+    unsafe { studio_firmware_open() }
+}
+
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("hook") {
+        if let Some(event) = std::env::args().nth(2) {
+            let _ = status_hooks::forward(&event);
+            match event.as_str() {
+                "AntigravityStop" => println!("{}", serde_json::json!({"decision":"stop"})),
+                "AntigravityPreInvocation" => println!("{{}}"),
+                _ => {}
+            }
+        }
+        return;
+    }
     tauri::Builder::default()
+        .manage(release::Downloads::default())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             #[cfg(desktop)]
@@ -392,6 +458,10 @@ pub fn run() {
                 supervisor,
                 std::env::var("AHAKEY_RUNTIME_MOCK").as_deref() == Ok("1"),
             );
+            #[cfg(target_os = "macos")]
+            island::install(app.handle(), &client);
+            #[cfg(target_os = "macos")]
+            terminal::install(app.handle(), &client);
             app.manage(RuntimeBridge {
                 client,
                 service,
@@ -421,6 +491,15 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            island::island_control,
+            #[cfg(target_os = "macos")]
+            terminal::terminal_control,
+            #[cfg(target_os = "macos")]
+            firmware_open,
+            release::check_release,
+            release::download_release,
+            release::open_release,
             runtime_snapshot,
             runtime_watch,
             runtime_unwatch,
@@ -438,12 +517,14 @@ pub fn run() {
             runtime_patch_configuration,
             runtime_edit_brightness,
             runtime_operation,
+            runtime_device_control,
             runtime_device_connection,
             runtime_scan_devices,
             runtime_prepare_resource,
             runtime_oled,
             runtime_upload_oled,
             runtime_edit_oled,
+            runtime_preview_resource,
             runtime_limit_resource,
             runtime_control_operation,
             runtime_service_status,
@@ -456,6 +537,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to build AhaKey Studio")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event
+                && unsafe { studio_firmware_busy() }
+            {
+                api.prevent_exit();
+                return;
+            }
             #[cfg(desktop)]
             if let tauri::RunEvent::ExitRequested {
                 code: None, api, ..

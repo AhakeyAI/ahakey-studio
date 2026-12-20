@@ -16,8 +16,8 @@
         "title": "AhaKey Studio",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "width": 1280,
-        "height": 820,
+        "width": 1180,
+        "height": 712,
         "minWidth": 900,
         "minHeight": 640
       }
@@ -38,10 +38,12 @@
     ],
     "macOS": {
       "minimumSystemVersion": "13.0",
-      "entitlements": "Audio.entitlements"
+      "entitlements": "Studio.entitlements"
     },
     "resources": {
-      "resources/bin/": "bin/"
+      "resources/bin/": "bin/",
+      "../public/DefaultOLED/": "DefaultOLED/",
+      "../public/StatusHookIcons/": "StatusHookIcons/"
     }
   }
 }

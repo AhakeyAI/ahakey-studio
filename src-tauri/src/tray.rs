@@ -29,6 +29,21 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "tray.open", "打开 AhaKey Studio", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "tray.quit", "退出 AhaKey Studio", true, None::<&str>)?;
+    #[cfg(target_os = "macos")]
+    let menu = {
+        let device = MenuItem::with_id(app, "tray.device", "设备信息", true, None::<&str>)?;
+        let voice = MenuItem::with_id(app, "tray.voice", "语音输入", true, None::<&str>)?;
+        let hooks = MenuItem::with_id(app, "tray.hooks", "AI 联动与审批", true, None::<&str>)?;
+        let tasks = MenuItem::with_id(app, "tray.tasks", "任务记录", true, None::<&str>)?;
+        let system = MenuItem::with_id(app, "tray.system", "权限诊断", true, None::<&str>)?;
+        Menu::with_items(
+            app,
+            &[
+                &open, &device, &voice, &hooks, &tasks, &system, &separator, &quit,
+            ],
+        )?
+    };
+    #[cfg(not(target_os = "macos"))]
     let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
 
     TrayIconBuilder::with_id("ahakey")
@@ -38,6 +53,16 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
+            #[cfg(target_os = "macos")]
+            "tray.device" => crate::island::route(1),
+            #[cfg(target_os = "macos")]
+            "tray.voice" => crate::island::route(3),
+            #[cfg(target_os = "macos")]
+            "tray.hooks" => crate::island::route(4),
+            #[cfg(target_os = "macos")]
+            "tray.tasks" => crate::island::route(5),
+            #[cfg(target_os = "macos")]
+            "tray.system" => crate::island::route(6),
             "tray.open" => {
                 if let Err(error) = show_main(app) {
                     eprintln!("Cannot show AhaKey Studio: {error}");

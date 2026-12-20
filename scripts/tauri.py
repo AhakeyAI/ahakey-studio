@@ -33,6 +33,6 @@ if local_bundle:
     for flag in ['--target', '-t']:
         if flag in arguments: target = target / arguments[arguments.index(flag)+1]
     bundle = target / 'debug/bundle/macos/AhaKey Studio.app'
-    subprocess.run(['codesign', '--force', '--sign', identity, '--identifier', 'ai.ahakey.studio', '--options', 'runtime', '--timestamp=none', '--entitlements', str(root / 'src-tauri/Audio.entitlements'), str(bundle)], check=True)
+    subprocess.run(['codesign', '--force', '--sign', identity, '--identifier', 'ai.ahakey.studio', '--options', 'runtime', '--timestamp=none', '--entitlements', str(root / 'src-tauri/Studio.entitlements'), str(bundle)], check=True)
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True)
     print('Verified signed local app (no distribution timestamp):', bundle)
