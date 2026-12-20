@@ -1,3 +1,16 @@
+import { useUpdates } from "./features/system/Updates";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { FirmwarePanel } from "./features/system/FirmwarePanel";
+import { VoiceHandoff } from "./features/voice/VoiceHandoff";
+import { HookCenter } from "./features/hooks/HookCenter";
+import {
+  ModeControls,
+  RenameControl,
+  RestoreControl,
+  hasControls,
+} from "./features/settings/DeviceControls";
+import { HookDirectory } from "./features/hooks/ToolConnection";
+import { useIsland } from "./features/workspace/useIsland";
 import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { SettingsPanel } from "./features/settings/SettingsPanel";
@@ -13,6 +26,7 @@ import { OperationDialog } from "./features/tasks/OperationDialog";
 import { ServicePanel } from "./components/ServicePanel";
 import { Dialog } from "./components/Dialog";
 import { StudioIcon, type IconName } from "./components/StudioIcon";
+import { clear as clearClipboard } from "@tauri-apps/plugin-clipboard-manager";
 import { OledPanel } from "./features/oled/OledPanel";
 import { Tasks } from "./features/tasks/TaskList";
 import {
@@ -20,13 +34,17 @@ import {
   leverLabel,
   leverPositionLabel,
   modeNames,
+  keyCaption,
+  keyIcons,
   type CanvasPart,
 } from "./features/workspace/KeyboardCanvas";
 import { HelpPanel } from "./features/workspace/HelpPanel";
 import {
   describeError,
   initialView,
+  deviceControl,
   reconnectRuntime,
+  openSystemSettings,
   setDeviceConnection,
   watchRuntime,
 } from "./runtime/client";
@@ -41,28 +59,38 @@ import {
 } from "./features/setup/SetupGuide";
 import { watchWindowClose } from "./runtime/window";
 import { AhaTypePanel } from "./features/ahatype/AhaTypePanel";
+import {
+  AhaTypeControl,
+  InspectorPreview,
+  SupportButton,
+} from "./features/workspace/StudioControls";
 import "./App.css";
+import "./features/workspace/Workspace.css";
 
 const macDesktop = isTauri() && /Mac/.test(navigator.platform);
 
 type Sheet =
   | "device"
+  | "hooks"
   | "tasks"
   | "system"
   | "help"
   | "welcome"
   | "ahatype"
   | "voice"
+  | "restore"
   | "firmware"
   | "about";
 const sheetTitles: Record<Sheet, string> = {
   device: "设备信息",
   tasks: "任务记录",
+  hooks: "AI 联动与审批",
   system: "权限诊断",
   help: "AhaKey Studio 帮助中心",
   welcome: "开始使用 AhaKey",
   voice: "语音输入",
   ahatype: "AhaType",
+  restore: "恢复出厂设置",
   firmware: "固件升级",
   about: "关于 AhaKey Studio",
 };
@@ -71,6 +99,7 @@ const partIcons: Record<CanvasPart, IconName> = {
   settings: "light",
   oled: "screen",
   lever: "settings",
+  mode: "power",
 };
 
 function DeviceDetails({
@@ -117,7 +146,33 @@ function DeviceDetails({
         onSelect={onSelect}
         label="选择键盘"
       />
+      <div className="device-summary">
+        <StudioIcon name="keyboard" size={22} />
+        <strong>{device?.name ?? "未读取设备名"}</strong>
+        <span>
+          {ready && device.batteryPercent != null
+            ? device.batteryPercent + "%"
+            : "电量未读取"}
+          <small>{ready ? "已连接" : "未连接"}</small>
+        </span>
+      </div>
+      <div className="directory-heading">
+        <h3>蓝牙连接</h3>
+        <i className={"status-dot " + (ready ? "green" : "gray")} />
+        {ready ? "已连接" : "未连接"}
+      </div>
       <DeviceDiscovery runtime={runtime} />
+      {device && hasControls({ device, runtime }) && (
+        <RenameControl
+          key={device.information?.connectionId}
+          device={device}
+          runtime={runtime}
+        />
+      )}
+      <HookDirectory runtime={runtime} />
+      <div className="directory-heading">
+        <h3>高级调试工具</h3>
+      </div>
       <section className="system-card">
         <div className="section-heading">
           <h2>{device?.name ?? "等待键盘连接"}</h2>
@@ -202,6 +257,7 @@ function DeviceDetails({
 }
 
 export default function App() {
+  const updates = useUpdates();
   const [runtime, setRuntime] = useState<ClientView>(initialView);
   const [part, setPart] = useState<CanvasPart>("keymap");
   const [mode, setMode] = useState(0);
@@ -256,6 +312,17 @@ export default function App() {
   const ready = online && device?.connectionState === "ready";
   const deviceId = device?.deviceId;
   const hardwareMode = device?.workMode;
+  const island = useIsland(
+    macDesktop,
+    selectedId || deviceId || "",
+    (target) => {
+      if (target === "lever") {
+        setSheet(null);
+        selectPart("lever");
+      } else openSheet(target);
+    },
+    setError,
+  );
   useEffect(() => {
     if (
       ready &&
@@ -284,14 +351,54 @@ export default function App() {
   const pending = operations.filter((op) =>
     ["accepted", "running"].includes(op.status),
   ).length;
+  const caption = keyCaption(
+    controller.workspace,
+    deviceId ?? "",
+    mode,
+    selectedKey,
+  );
+  const icon = part === "keymap" ? keyIcons[selectedKey] : partIcons[part];
   const title =
     part === "keymap"
-      ? `Key ${selectedKey + 1}`
-      : part === "settings"
-        ? "灯条亮度"
-        : part === "lever"
-          ? "实体拨杆"
-          : "LCD 屏幕";
+      ? "Key " + (selectedKey + 1) + " · " + caption
+      : {
+          settings: "灯条与亮度",
+          oled: "LCD 屏幕",
+          mode: "模式与待机",
+          lever: "实体拨杆",
+        }[part];
+  const hints = {
+    keymap: "键盘切换模式时，LCD 会先短暂显示这里的描述，然后回到模式动图。",
+    oled: "选择模式动图，预览并管理不同工作状态下的屏幕画面。",
+    settings: "亮度为整机设置，四个模式共用。",
+    lever: "拨杆档位由键盘实时上报，切换实体拨杆可查看变化。",
+    mode: "短按实体 Mode 键切换模式。双击左侧模式名称可重命名。",
+  };
+  const status = runtime.inspection?.snapshot.voice?.status;
+  const voice = online && status ? (voiceStatus[status] ?? "未就绪") : "未连接";
+  const unchecked =
+    16 -
+    Object.values(
+      controller.workspace.devices[deviceId ?? ""]?.keys ?? {},
+    ).filter((key) => key.baseline).length;
+  async function destination(target: "community" | "support" | "language") {
+    if (!macDesktop) {
+      if (target === "language") return openSheet("system");
+      window.open(
+        target === "community"
+          ? "https://github.com/AhakeyAI"
+          : "https://work.weixin.qq.com/kfid/kfc00ca7ee781639e5d",
+        "_blank",
+        "noopener,noreferrer",
+      );
+      return;
+    }
+    try {
+      await openSystemSettings(target);
+    } catch (cause) {
+      setError(describeError(cause));
+    }
+  }
   function openSheet(next: Sheet) {
     if (menu.current) menu.current.open = false;
     setSheet(next);
@@ -300,11 +407,18 @@ export default function App() {
     setPart(next);
     if (index !== undefined) setSelectedKey(index);
   }
-  async function reconnect() {
+  async function reconnect(keyboard = false) {
     setReconnecting(true);
     setError(null);
     try {
-      await reconnectRuntime();
+      if (keyboard && device?.information)
+        await deviceControl(
+          runtime.generation,
+          device.deviceId,
+          device.information.connectionId,
+          { action: "reconnect" },
+        );
+      else await reconnectRuntime();
     } catch (cause) {
       setError(describeError(cause));
     } finally {
@@ -313,13 +427,16 @@ export default function App() {
   }
   return (
     <div className="studio-shell">
-      {macDesktop && (
-        <div
-          className="studio-titlebar"
-          data-tauri-drag-region
-          aria-hidden="true"
-        />
-      )}
+      <div className="studio-titlebar" data-tauri-drag-region>
+        {!isTauri() && (
+          <span aria-hidden="true" className="window-controls">
+            <i />
+            <i />
+            <i />
+          </span>
+        )}
+        <span data-tauri-drag-region>AhaKey Studio</span>
+      </div>
       <header className="studio-toolbar">
         <button
           className="studio-brand"
@@ -337,17 +454,18 @@ export default function App() {
             onClick={() => openSheet("device")}
             aria-label="设备信息"
           >
-            <small>{online ? "设备连接" : "Runtime"}</small>
-            <strong>
-              <i className={`status-dot ${ready ? "green" : "orange"}`} />
-              {ready ? "已连接" : online ? "等待键盘" : "未连接"}
+            <small>设备</small>
+            <strong title={ready ? device.name : undefined}>
+              <i className={"status-dot " + (ready ? "green" : "offline")} />
+              <span>{ready ? device.name : "未连接"}</span>
             </strong>
           </button>
           <div className="toolbar-metric">
             <small>电量</small>
             <strong>
-              {ready && device?.batteryPercent != null
-                ? `${device.batteryPercent}%`
+              <i className="status-dot blue" />
+              {ready && device.batteryPercent != null
+                ? device.batteryPercent + "%"
                 : "—"}
             </strong>
           </div>
@@ -358,75 +476,57 @@ export default function App() {
             <small>拨杆</small>
             <strong
               title={leverLabel(
-                ready && device?.information?.lever ? device.lever : null,
+                ready && device.information?.lever ? device.lever : null,
               )}
             >
-              {leverPositionLabel(ready ? device?.leverPosition : null)}
+              <i className="status-dot purple" />
+              {leverPositionLabel(ready ? device.leverPosition : null)}
             </strong>
           </button>
         </div>
         <div className="toolbar-spacer" />
-        {runtime.inspection?.methods.includes("ahatype.control") && (
-          <button className="voice-status" onClick={() => openSheet("ahatype")}>
-            <i
-              className={`status-dot ${runtime.inspection.snapshot.ahatype?.enabled ? "green" : "gray"}`}
-            />
-            <span>
-              <strong>AhaType</strong>
-              <small>
-                {runtime.inspection.snapshot.ahatype?.enabled
-                  ? "已开启"
-                  : "已关闭"}
-              </small>
-            </span>
-          </button>
-        )}
-        <button className="voice-status" onClick={() => openSheet("voice")}>
-          <i className="status-dot gray" />
+        <AhaTypeControl
+          runtime={runtime}
+          open={() => openSheet("ahatype")}
+          onError={setError}
+        />
+        <button
+          className="toolbar-service voice-status"
+          aria-label={"语音输入，" + voice}
+          title={"语音输入 · " + voice}
+          onClick={() => openSheet("voice")}
+        >
+          <i className={"status-dot " + (online ? "green" : "orange")} />
           <span>
-            <strong>语音输入</strong>
+            <strong>
+              {online &&
+              status &&
+              ["recording", "finalizing", "processing", "inserting"].includes(
+                status,
+              )
+                ? voice
+                : online
+                  ? "键盘控制中"
+                  : "等待 Runtime"}
+            </strong>
             <small>
               {online
-                ? voiceStatus[
-                    runtime.inspection?.snapshot.voice?.status ?? "unavailable"
-                  ]
-                : "未连接"}
+                ? ready
+                  ? "Runtime 运行中，键盘已连接"
+                  : "Runtime 运行中，等待键盘…"
+                : "后台服务未连接"}
             </small>
           </span>
         </button>
-        <div className="runtime-indicator">
-          <i className={`status-dot ${online ? "green" : "orange"}`} />
-          <span>
-            <strong>{pending ? "任务执行中" : "编辑配置"}</strong>
-            <small>{online ? "Runtime 已连接" : "等待 Runtime"}</small>
-          </span>
-        </div>
         <nav className="toolbar-actions" aria-label="工作空间">
           <button
             className="icon-button"
-            title="任务记录"
-            aria-label={`任务记录${pending ? `，${pending}` : ""}`}
-            onClick={() => openSheet("tasks")}
+            aria-label="语言与地区"
+            title="语言与地区"
+            onClick={() => void destination("language")}
           >
-            <StudioIcon name="tasks" />
-            {pending ? <span className="task-dot" /> : null}
-          </button>
-          <button
-            className="icon-button"
-            title="系统与权限"
-            aria-label="系统与权限"
-            onClick={() => openSheet("system")}
-          >
-            <StudioIcon name="settings" />
-          </button>
-          <button
-            className="icon-button"
-            title="重新连接 Runtime"
-            aria-label="重新连接"
-            disabled={reconnecting}
-            onClick={() => void reconnect()}
-          >
-            <StudioIcon name="refresh" />
+            <StudioIcon name="globe" size={15} />
+            <StudioIcon name="arrow" size={10} />
           </button>
           <details
             className="more-menu"
@@ -439,24 +539,89 @@ export default function App() {
             }}
           >
             <summary className="icon-button" aria-label="更多菜单" title="更多">
-              <StudioIcon name="more" />
+              <StudioIcon name="more" size={15} />
+              <StudioIcon name="arrow" size={10} />
             </summary>
             <div className="menu-popover">
               <button onClick={() => openSheet("device")}>
                 设备信息
                 <StudioIcon name="info" size={16} />
               </button>
-              <button onClick={() => openSheet("firmware")}>
-                固件升级<span>未接入</span>
+              {island.enabled !== null && (
+                <button
+                  onClick={() => {
+                    if (menu.current) menu.current.open = false;
+                    void island.toggle();
+                  }}
+                >
+                  {island.enabled ? "关闭灵动岛" : "开启灵动岛"}
+                </button>
+              )}
+              <button onClick={() => openSheet("hooks")}>AI 联动与审批</button>
+              <button
+                onClick={() => {
+                  if (menu.current) menu.current.open = false;
+                  void clearClipboard().catch(() =>
+                    setError("无法清空剪贴板。"),
+                  );
+                }}
+              >
+                清空剪贴板
               </button>
+              {device && hasControls({ device, runtime }) && (
+                <button
+                  disabled={
+                    reconnecting ||
+                    operations.some(
+                      (o) =>
+                        o.deviceId === device.deviceId &&
+                        ["accepted", "running"].includes(o.status),
+                    )
+                  }
+                  onClick={() => {
+                    if (menu.current) menu.current.open = false;
+                    void reconnect(true);
+                  }}
+                >
+                  重新连接设备
+                </button>
+              )}
+              {device && hasControls({ device, runtime }) && (
+                <button onClick={() => openSheet("restore")}>
+                  恢复出厂设置
+                </button>
+              )}
+              <button onClick={() => openSheet("firmware")}>固件升级</button>
               <hr />
               <button onClick={() => openSheet("voice")}>语音输入</button>
+              <button onClick={() => openSheet("ahatype")}>AhaType 账户</button>
+              <button
+                disabled={reconnecting}
+                onClick={() => {
+                  if (menu.current) menu.current.open = false;
+                  void reconnect();
+                }}
+              >
+                重新连接 Runtime
+                <StudioIcon name="refresh" size={16} />
+              </button>
               <button onClick={() => openSheet("help")}>
                 帮助中心
                 <StudioIcon name="help" size={16} />
               </button>
               <button onClick={() => openSheet("about")}>
-                关于 AhaKey Studio
+                关于 AhaKey Studio{" "}
+                <span>{updates.latest ? "有新版本" : "检查更新"}</span>
+              </button>
+              <button
+                onClick={() => {
+                  if (menu.current) menu.current.open = false;
+                  void getCurrentWindow()
+                    .hide()
+                    .catch(() => setError("无法隐藏窗口。"));
+                }}
+              >
+                隐藏到后台
               </button>
             </div>
           </details>
@@ -472,6 +637,17 @@ export default function App() {
           以下为上次连接的记录；设备恢复连接后自动更新。
         </p>
       ) : null}
+      {online &&
+        runtime.inspection?.snapshot.hooks?.approvals.some(
+          (a) => a.decision === "pending",
+        ) && (
+          <button
+            className="approval-notice"
+            onClick={() => openSheet("hooks")}
+          >
+            AI 工具正在等待确认 · 查看审批请求
+          </button>
+        )}
       <main className="studio-workspace">
         <KeyboardCanvas
           device={device}
@@ -482,48 +658,39 @@ export default function App() {
           online={online}
           onMode={setMode}
           onSelect={selectPart}
-          onLever={() => selectPart("lever")}
         />
         <aside className="studio-inspector" aria-label="配置检查器">
           <div className="inspector-title">
-            <StudioIcon
-              name={
-                part === "keymap"
-                  ? (
-                      [
-                        "microphone",
-                        "check",
-                        "close",
-                        "backspace",
-                      ] as IconName[]
-                    )[selectedKey]
-                  : partIcons[part]
-              }
-              size={25}
-            />
-            <div>
-              <h2>{title}</h2>
-              <p>
-                {part === "lever" || part === "settings"
-                  ? "全局设置 · 所有模式"
-                  : `${modeNames[mode]}，Mode ${mode + 1}`}
-              </p>
-            </div>
+            <StudioIcon name={icon} size={23} />
+            <h2 title={title}>{title}</h2>
             <button
               className="icon-button"
               aria-label="配置帮助"
               onClick={() => openSheet("help")}
             >
-              <StudioIcon name="help" size={18} />
+              <StudioIcon name="help" size={15} />
             </button>
           </div>
-          <div className="inspector-scroll">
+          <p className="inspector-hint">{hints[part]}</p>
+          <div
+            className="inspector-scroll"
+            key={[deviceId, mode, part, selectedKey].join(":")}
+          >
             <DevicePicker
               devices={devices}
               selectedId={selectedId || device?.deviceId || ""}
               onSelect={selectDevice}
             />
-            {device ? (
+            {device && part === "mode" && hasControls({ device, runtime }) ? (
+              <ModeControls
+                key={
+                  runtime.generation + ":" + device.information?.connectionId
+                }
+                mode={mode}
+                device={device}
+                runtime={runtime}
+              />
+            ) : device && part !== "mode" ? (
               <>
                 {part === "keymap" ? (
                   <KeymapPanel
@@ -563,42 +730,64 @@ export default function App() {
                 ) : null}
               </>
             ) : (
-              <div className="inspector-empty">
-                <span className="empty-icon">
-                  <StudioIcon name="keyboard" size={36} />
-                </span>
-                <h3>{selectedId ? "等待所选键盘" : "连接你的 AhaKey"}</h3>
-                <p>开启键盘与蓝牙，等待连接。</p>
-                <button
-                  className="primary-button"
-                  onClick={() => openSheet("device")}
-                >
-                  查看连接与后台
-                </button>
-                <p className="field-hint">
-                  {runtime.error?.message ??
-                    (online
-                      ? "Runtime 已就绪，正在等待键盘。"
-                      : "正在查找本机 Runtime 服务…")}
-                </p>
-              </div>
+              <>
+                <InspectorPreview
+                  part={part}
+                  mode={mode}
+                  selectedKey={selectedKey}
+                  caption={caption}
+                  runtime={runtime}
+                  device={device}
+                />
+                {!device && (
+                  <div className="inspector-empty">
+                    <h3>{selectedId ? "等待所选键盘" : "连接你的 AhaKey"}</h3>
+                    <button
+                      className="text-button"
+                      onClick={() => openSheet("device")}
+                    >
+                      查看连接与后台
+                    </button>
+                    {runtime.error?.message && <p>{runtime.error.message}</p>}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </aside>
       </main>
+      <SupportButton open={() => void destination("support")} />
       <footer className="studio-statusbar">
         <span className="selection-status">
-          <StudioIcon name={partIcons[part]} size={16} />
-          {part === "lever" || part === "settings"
-            ? `${title}，全局`
-            : `${title}，Mode ${mode + 1}`}
+          <StudioIcon name={icon} size={13} />
+          {part === "keymap" ? "Key " + (selectedKey + 1) : title} · Mode{" "}
+          {mode + 1}
         </span>
-        <span className={dirty ? "unsaved-status" : ""}>
-          未写入 <b>{dirty}</b>
-        </span>
+        <button
+          aria-label={"任务记录" + (pending ? "，" + pending : "")}
+          title="任务记录"
+          onClick={() => openSheet("tasks")}
+        >
+          {pending ? pending + " 个任务执行中" : "未同步改动 " + dirty}
+          {unchecked > 0 ? " · " + unchecked + " 键待核对" : ""}
+        </button>
+        <button
+          className="guide-link"
+          aria-label="新手引导"
+          title="新手引导"
+          onClick={() => openSheet("welcome")}
+        >
+          {ready
+            ? "修改会先保存在本地，确认后写入键盘。"
+            : "修改会先保存在本地，连接设备后再同步。"}
+        </button>
         <div className="statusbar-links">
-          <button onClick={() => openSheet("system")}>权限诊断</button>
-          <button onClick={() => openSheet("welcome")}>新手引导</button>
+          <button aria-label="系统与权限" onClick={() => openSheet("system")}>
+            权限诊断
+          </button>
+          <button onClick={() => void destination("community")}>
+            开源社区
+          </button>
           <button onClick={() => openSheet("help")}>帮助中心</button>
         </div>
       </footer>
@@ -606,7 +795,7 @@ export default function App() {
         <Dialog
           key={sheet}
           title={sheetTitles[sheet]}
-          className={`studio-sheet ${sheet === "help" ? "help-sheet" : sheet === "about" || sheet === "firmware" ? "compact-sheet" : ""}`}
+          className={`studio-sheet ${sheet === "device" ? "device-sheet" : sheet === "help" ? "help-sheet" : sheet === "about" || sheet === "firmware" ? "compact-sheet" : ""}`}
           onClose={() => {
             if (sheet === "welcome") rememberSetup();
             setSheet(null);
@@ -645,20 +834,54 @@ export default function App() {
           {sheet === "ahatype" ? (
             <AhaTypePanel key={runtime.generation} runtime={runtime} />
           ) : null}
+          {sheet === "hooks" && (
+            <HookCenter
+              key={runtime.generation + ":" + device?.deviceId}
+              runtime={runtime}
+              device={device}
+            />
+          )}
+          {sheet === "voice" &&
+            device &&
+            runtime.inspection?.methods.includes("voice.handoff") && (
+              <VoiceHandoff
+                key={
+                  runtime.generation +
+                  ":" +
+                  device.deviceId +
+                  ":" +
+                  device.information?.connectionId
+                }
+                runtime={runtime}
+                device={device}
+              />
+            )}
           {sheet === "voice" ? (
             <VoicePanel key={runtime.generation} runtime={runtime} />
           ) : null}
+          {sheet === "restore" &&
+            (device && hasControls({ device, runtime }) ? (
+              <RestoreControl
+                key={
+                  runtime.generation +
+                  ":" +
+                  device.deviceId +
+                  ":" +
+                  device.information?.connectionId
+                }
+                device={device}
+                runtime={runtime}
+              />
+            ) : (
+              <p>请先连接键盘，再读取恢复状态。</p>
+            ))}
           {sheet === "firmware" ? (
-            <div className="feature-placeholder">
-              <h3>固件升级尚未接入</h3>
-              <p>请使用配套烧录工具更新固件。</p>
-            </div>
+            <FirmwarePanel
+              version={device?.information?.firmware.version}
+              hardware={device?.information?.firmware.hardwareRevision}
+            />
           ) : null}
-          {sheet === "about" ? (
-            <div className="feature-placeholder">
-              <p>版本 0.1.0</p>
-            </div>
-          ) : null}
+          {sheet === "about" ? updates.panel : null}
         </Dialog>
       ) : null}
       {focusedOperation ? (

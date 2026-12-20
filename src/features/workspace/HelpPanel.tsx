@@ -6,14 +6,14 @@ const topics: { title: string; icon: IconName; paragraphs: string[] }[] = [
     icon: "info",
     paragraphs: [
       "连接键盘后读取配置。修改保存在本机，确认写入后才会更新键盘。",
-      "关闭 Studio 后，后台继续处理已开始的任务。",
+      "关闭 Studio 后，后台继续处理已开始的任务。macOS 的灵动岛显示语音与工具状态，可在右上角更多菜单中开关。",
     ],
   },
   {
     title: "键盘模式",
     icon: "keyboard",
     paragraphs: [
-      "Claude、Cursor、Codex 和 custom 各有一组配置。硬件切换模式时，编辑区自动跟随。",
+      "Claude、GrokBuild、Codex 和 custom 各有一组配置。双击或按 F2 可修改本机显示名称。硬件切换模式时，编辑区自动跟随。",
       "点击模式标签可查看其他配置，不会切换硬件模式。各模式的草稿独立保存。",
     ],
   },
