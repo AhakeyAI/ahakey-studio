@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# Keep manual and release checks independent of newer branch or PR commits.
+concurrency:
+  group: studio-ci-${{ github.event_name }}-${{ inputs.source_ref && github.run_id || github.ref }}
+  cancel-in-progress: ${{ inputs.source_ref == '' && github.event_name != 'workflow_dispatch' }}
+
 env:
   CARGO_TERM_COLOR: always
 
