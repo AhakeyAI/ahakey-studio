@@ -1,17 +1,34 @@
 import type { CSSProperties } from "react";
 
 const paths = {
+  power: <path d="M12 2v10M6.5 5a9 9 0 1 0 11 0" />,
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <ellipse cx="12" cy="12" rx="4.2" ry="10" />
+      <path d="M3 8h18M3 16h18M12 2v20" />
+    </>
+  ),
+  headset: (
+    <>
+      <path d="M3 14v-3a9 9 0 1 1 18 0v5q0 5-9 5" />
+      <rect x="3" y="11" width="4" height="7" rx="2" />
+      <rect x="17" y="11" width="4" height="7" rx="2" />
+    </>
+  ),
+  pen: <path d="m3 21 1-4L18 3l3 3L7 20ZM16 5l3 3" />,
+
   microphone: (
     <>
       <rect x="9" y="2" width="6" height="13" rx="3" />
       <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
     </>
   ),
-  check: <path d="m4 12 5 5L20 5" />,
+  check: <path d="m4 12 6 8L20 4" />,
   close: <path d="m5 5 14 14M19 5 5 19" />,
   backspace: (
     <>
-      <path d="M9 4h11v16H9L2 12Z" />
+      <path d="M9 3h11q2 0 2 2v14q0 2-2 2H9L1 12Z" />
       <path d="m11 9 6 6m0-6-6 6" />
     </>
   ),

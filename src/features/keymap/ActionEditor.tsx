@@ -1,3 +1,4 @@
+import { ShortcutRecorder } from "./ShortcutRecorder";
 import type { Action, MacroStep, Modifier } from "../../runtime/types";
 import { validateAction } from "./model";
 
@@ -197,6 +198,7 @@ export function ActionEditor({
             value={action.keyCode}
             onChange={(keyCode) => onChange({ ...action, keyCode })}
           />
+          {!detailsOnly && <ShortcutRecorder change={onChange} />}
           <fieldset className="modifiers">
             <legend>修饰键</legend>
             {(Object.keys(modifierNames) as Modifier[]).map((modifier) => (

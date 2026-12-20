@@ -4,7 +4,7 @@ export function hidCode(code: string): number | null {
   if (/^Digit[1-9]$/.test(code)) return Number(code[5]) + 29;
   if (/^F\d+$/.test(code)) {
     const n = Number(code.slice(1));
-    return n >= 1 && n <= 12 ? n + 57 : n <= 24 ? n + 91 : null;
+    return n >= 1 && n <= 12 ? n + 57 : n >= 13 && n <= 24 ? n + 91 : null;
   }
   return (
     (
@@ -90,7 +90,8 @@ export function ShortcutRecorder({
         type="button"
         className="secondary-button"
         data-retain-webview={recording}
-        onClick={() => {
+        onClick={(event) => {
+          event.currentTarget.focus();
           held.current = [];
           setError(null);
           setRecording(!recording);

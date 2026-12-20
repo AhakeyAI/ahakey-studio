@@ -46,22 +46,23 @@ export function VoicePresetEditor({
   }
   return (
     <>
-      <label className="field-label">
-        语音预设
-        <select
-          aria-label="语音预设"
-          value={custom ? "custom" : settings.preset}
-          onChange={(e) =>
-            select(e.target.value as VoiceRouteSettings["preset"])
-          }
-        >
-          <option value="systemDictation" disabled={!consumerSupported}>
-            macOS 原生转写
-          </option>
-          <option value="appTranscription">AhaType 转写</option>
-          <option value="custom">自定义快捷键</option>
-        </select>
-      </label>
+      <div className="voice-options" role="radiogroup" aria-label="语音预设">
+        {(["systemDictation", "appTranscription", "custom"] as const).map(
+          (preset) => (
+            <label key={preset}>
+              <input
+                type="radio"
+                name="voice-preset"
+                value={preset}
+                checked={(custom ? "custom" : settings.preset) === preset}
+                disabled={preset === "systemDictation" && !consumerSupported}
+                onChange={() => select(preset)}
+              />
+              {voicePresetName(preset)}
+            </label>
+          ),
+        )}
+      </div>
       {settings.preset === "systemDictation" && (
         <p className="field-hint">
           键盘发送 Consumer Voice，由 macOS

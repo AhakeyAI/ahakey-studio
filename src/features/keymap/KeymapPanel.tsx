@@ -1,3 +1,5 @@
+import { VoiceBridge } from "../workspace/StudioControls";
+import { StudioIcon } from "../../components/StudioIcon";
 import { DeferredTranscripts } from "../voice/DeferredTranscripts";
 import { readComponentForEditing } from "../../runtime/componentRead";
 import { ConfigurationReadControl } from "../../components/ConfigurationReadControl";
@@ -510,8 +512,9 @@ export function KeymapPanel({
                 <dd>{voicePresetName(appliedVoice.settings.preset)}</dd>
               </>
             )}
-            <dt>按键动作</dt>
+            <dt>{selected === 0 ? "输入方式" : "按键动作"}</dt>
             <dd>{actionLabel(displayedAction)}</dd>
+            {selected === 0 && <VoiceBridge runtime={runtime} />}
             <dt>按键描述</dt>
             <dd>{current ? current.description || "空描述" : "未读取"}</dd>
           </dl>
@@ -524,10 +527,11 @@ export function KeymapPanel({
             <p className="field-hint">当前显示已知动作，完整键位尚待核对。</p>
           )}
           <button
-            className="primary-button"
+            className="primary-button edit-button"
             disabled={locked || loading || reading}
             onClick={begin}
           >
+            <StudioIcon name="pen" size={13} />
             修改
           </button>
         </>
