@@ -4,11 +4,16 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
   workflow_call:
     inputs:
       source_ref:
         type: string
-        required: false
+        required: true
+      reuse_native:
+        description: Both native jobs already passed on main for this source SHA
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,10 +49,19 @@ jobs:
         run: python3 scripts/release-metadata.py --github-output
       - run: npm ci
       - run: npm run build
-      - run: npm test
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:ui
+      - name: Run frontend unit and UI tests
+        env:
+          # Release builds always pass the exact source SHA, including manual rebuilds.
+          FULL_UI: ${{ inputs.source_ref != '' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [[ "$FULL_UI" == true ]]; then
+            npm test
+            npm run test:ui
+          else
+            npm run test:quick
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
@@ -56,6 +70,7 @@ jobs:
           retention-days: 7
 
   native:
+    if: ${{ !inputs.reuse_native }}
     needs: frontend
     strategy:
       fail-fast: false

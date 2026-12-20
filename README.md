@@ -80,7 +80,7 @@ npm run test:runtime
 
 完整界面回归用 `npm run test:ui`。布局检查始终执行，默认只在失败时保存截图。要导出界面对照图，用 `STUDIO_SCREENSHOTS=1 npm run test:ui`，图片写入 `test-results/`。Playwright 下次运行会清空该目录。
 
-Studio CI 在 Linux 上构建前端并跑完整界面回归。两种架构的 macOS 任务运行 Tauri 测试和与指定版本 Runtime 的通信测试。Runtime 自身的全量测试在 Runtime 仓库执行。
+推送到 main 或提交 PR 时，Studio CI 在 Linux 上构建前端并运行快测。手动运行 Studio CI 或打包发布时会执行完整界面回归。两种架构的 macOS 任务运行 Tauri 测试和与指定版本 Runtime 的通信测试。Runtime 自身的全量测试在 Runtime 仓库执行。
 
 ```sh
 npm run check

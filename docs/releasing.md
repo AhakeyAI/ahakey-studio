@@ -7,14 +7,16 @@
 推送 `main` 或提交 Pull Request 时运行 [Studio CI](../.github/workflows/ci.yml)：
 
 - 核对 npm、Cargo、Tauri 版本和固定的 Runtime 提交。
-- TypeScript 构建、前端单元测试、Playwright 界面测试、Python 发布脚本测试。
+- TypeScript 构建、前端单元测试、带 `@smoke` 的 Playwright 界面测试和 Python 发布脚本测试。
 - 两种 macOS 架构的 Rust 测试及模拟 Runtime 通信测试。
+
+同一分支或 PR 出现新提交时，GitHub 会取消尚未完成的旧 CI。需要全量验证时，在 Actions 里手动运行 Studio CI。它会运行完整界面回归和双架构原生检查，不会打包或发布。
 
 Runtime 的仓库和完整提交 SHA 保存在 [runtime-source.json](../runtime-source.json)。更新 Runtime 时显式修改此文件；构建不跟随 Runtime 的 main。
 
 ## CD
 
-[Studio Release](../.github/workflows/release.yml) 在推送 `v*` 标签时执行。复用同一完整提交 SHA 在 main 上已通过的 CI；没有成功记录时补跑 CI。两种架构的打包与必要的 CI 并行进行，签名、公证后挂载 DMG 验证所有组件、架构、签名团队、公证票据和 Gatekeeper。发布仍须等待 CI 与打包全部通过，再上传草稿 Release 并公开。
+[Studio Release](../.github/workflows/release.yml) 在推送 `v*` 标签时执行。每次都针对指定提交执行完整界面回归。仅当同一完整提交 SHA 在 main 上已通过 CI，才复用两种架构的原生检查，否则两者都会重新执行。两种架构的打包与必要的 CI 并行进行，签名、公证后挂载 DMG 验证所有组件、架构、签名团队、公证票据和 Gatekeeper。发布仍须等待 CI 与打包全部通过，再上传草稿 Release 并公开。
 
 Rust 的依赖下载与 target 目录按工具链、架构、依赖锁文件缓存。debug 与 release 的编译产物不同；首次 release 构建仍需编译对应优化版本，缓存未命中不会跳过检查。
 

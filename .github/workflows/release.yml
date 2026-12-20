@@ -26,7 +26,7 @@ jobs:
     outputs:
       source_sha: ${{ steps.metadata.outputs.source_sha }}
       release_tag: ${{ steps.metadata.outputs.release_tag }}
-      ci_passed: ${{ steps.ci.outputs.passed }}
+      reuse_native: ${{ steps.ci.outputs.passed }}
       version: ${{ steps.metadata.outputs.version }}
       runtime_repository: ${{ steps.metadata.outputs.runtime_repository }}
       runtime_revision: ${{ steps.metadata.outputs.runtime_revision }}
@@ -54,7 +54,7 @@ jobs:
           python3 scripts/release-metadata.py --root "$RUNNER_TEMP/release-source" --github-output "${args[@]}"
           echo "source_sha=$commit" >> "$GITHUB_OUTPUT"
           echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Reuse successful CI for this exact commit
+      - name: Reuse native checks only for the same successful main commit
         id: ci
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,10 +66,10 @@ jobs:
 
   checks:
     needs: metadata
-    if: needs.metadata.outputs.ci_passed != 'true'
     uses: ./.github/workflows/ci.yml
     with:
       source_ref: ${{ needs.metadata.outputs.source_sha }}
+      reuse_native: ${{ needs.metadata.outputs.reuse_native == 'true' }}
 
   package:
     needs: metadata
@@ -166,8 +166,7 @@ jobs:
     if: >-
       !cancelled() && needs.metadata.outputs.release_tag != '' &&
       needs.metadata.result == 'success' && needs.package.result == 'success' &&
-      (needs.checks.result == 'success' ||
-       (needs.checks.result == 'skipped' && needs.metadata.outputs.ci_passed == 'true'))
+      needs.checks.result == 'success'
     needs: [metadata, checks, package]
     runs-on: ubuntu-24.04
     permissions:
