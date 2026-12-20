@@ -44,7 +44,25 @@ export interface Device {
   leverPosition?: 0 | 1 | null;
   information?: DeviceInformation | null;
 }
+export interface HandoffSnapshot {
+  voiceState: number;
+  keys: {
+    mode: number;
+    action: Action;
+    rawBinding: number[];
+    rawDescription: number[];
+    route: number[] | null;
+  }[];
+}
 export interface Operation {
+  voiceHandoff?: {
+    before: HandoffSnapshot;
+    choice: "local" | "cloud";
+    phase: string;
+    hostPrepared: boolean;
+    verifiedConnectionId: string | null;
+    recovered: boolean;
+  };
   voiceInitialization?: {
     modes: VoiceInitializationMode[];
     verifiedConnectionId: string | null;
@@ -156,6 +174,7 @@ export interface ConfigurationDocument {
     };
     modes: {
       mode: number;
+      lights?: { state: string; effect: string }[];
       keys: {
         role: string;
         action: Action | null;
@@ -360,6 +379,7 @@ export interface HooksView {
   preferences: HookPreferences;
   approvals: HookApproval[];
   sessions: {
+    host?: "t3Code" | "orca" | "lobeHub";
     tool: string;
     sessionId: string;
     cwd: string;

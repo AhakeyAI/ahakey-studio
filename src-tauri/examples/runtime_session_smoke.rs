@@ -39,6 +39,49 @@ async fn main() {
     let devices = &ready.inspection.as_ref().unwrap().snapshot.devices;
     assert_eq!(devices.len(), 1, "mock-only smoke test");
     assert_eq!(devices[0].device_id, "mock-x1");
+    // Only run against the isolated mock, never a discovered physical X1.
+    if ready
+        .inspection
+        .as_ref()
+        .unwrap()
+        .methods
+        .iter()
+        .any(|m| m == "device.control")
+    {
+        let id = &devices[0].information.as_ref().unwrap()["connectionId"];
+        let request = |control| json!({"deviceId":"mock-x1","connectionId":id,"control":control});
+        let standby = client
+            .device_control(ready.generation, request(json!({"action":"readStandby"})))
+            .await
+            .unwrap();
+        assert_eq!(standby["minutes"], 30);
+        let saved = client
+            .device_control(
+                ready.generation,
+                request(json!({"action":"standby","baseline":30,"minutes":60})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved["minutes"], 60);
+        if ready
+            .inspection
+            .as_ref()
+            .unwrap()
+            .methods
+            .iter()
+            .any(|m| m == "hooks.hostEvent")
+        {
+            let presentation = client
+                .device_control(
+                    ready.generation,
+                    request(json!({"action":"presentation","multi":true})),
+                )
+                .await
+                .unwrap();
+            assert_eq!(presentation["acknowledged"], true);
+            assert_eq!(presentation["multi"], true);
+        }
+    }
     let before = client
         .configuration(ready.generation, "mock-x1".into())
         .await
@@ -119,6 +162,24 @@ async fn main() {
     let resource = ahakey_studio_lib::resource_transfer::prepare(&path, bytes)
         .await
         .unwrap();
+    if restored
+        .inspection
+        .as_ref()
+        .unwrap()
+        .methods
+        .iter()
+        .any(|m| m == "resource.preview")
+    {
+        let playback = client
+            .preview_resource(restored.generation, resource.resource_id.clone())
+            .await
+            .unwrap();
+        assert_eq!(playback["resourceId"], resource.resource_id);
+        assert_eq!(
+            playback["rgb565"].as_str().unwrap().len(),
+            (resource.width * resource.height * 4 * resource.frame_count) as usize
+        );
+    }
     let oled_before = client
         .oled(restored.generation, "mock-x1".into())
         .await
@@ -299,6 +360,39 @@ async fn main() {
     println!(
         "PASS: explicit hardware read admission/status over real IPC; unsupported Mock remains unknown"
     );
+    let inspection = reconnected.inspection.as_ref().unwrap();
+    if inspection.methods.iter().any(|m| m == "device.control") {
+        let id = &inspection.snapshot.devices[0].information.as_ref().unwrap()["connectionId"];
+        let request = |control| json!({"deviceId":"mock-x1","connectionId":id,"control":control});
+        let lights = client
+            .device_control(
+                reconnected.generation,
+                request(json!({"action":"readLights","mode":0})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lights["effects"].as_array().unwrap().len(), 9);
+        let partial = client
+            .configuration(reconnected.generation, "mock-x1".into())
+            .await
+            .unwrap();
+        assert!(
+            partial["readback"]["modes"][0]["keys"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            partial["readback"]["modes"][0]["lights"]
+                .as_array()
+                .unwrap()
+                .len(),
+            9
+        );
+        println!(
+            "PASS: verified standby and scoped lights over device.control without synthesizing key evidence"
+        );
+    }
     drop(client);
     worker.await.unwrap();
     println!(

@@ -98,6 +98,8 @@ pub struct Operation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_initialization: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_handoff: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brightness_conflict: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lever_conflict: Option<Value>,

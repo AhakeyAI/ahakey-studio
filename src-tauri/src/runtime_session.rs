@@ -19,6 +19,39 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const HEARTBEAT: Duration = Duration::from_secs(20);
 
+// The Runtime deadlines include the whole series of per-mode BLE reads.
+// A lost observation must never be reported as an uncertain hardware write.
+fn request_limits(method: &str, params: &Value, mutation: bool) -> (Duration, bool) {
+    let action = params["action"].as_str().unwrap_or_default();
+    let seconds = match (method, action) {
+        ("voice.handoff", "prepare" | "verify") => 140,
+        ("voice.initialize", "prepare") => 35,
+        ("voice.initialize", "verify") => 120,
+        ("voice.setup", "prepare") => 140,
+        ("device.control", _) if params["control"]["action"] == "verifyRestore" => 80,
+        ("device.control", _) if params["control"]["action"] == "presentation" => {
+            return (Duration::from_secs(60), true);
+        }
+        _ => return (REQUEST_TIMEOUT, mutation),
+    };
+    (Duration::from_secs(seconds), false)
+}
+#[test]
+fn long_inspection_has_a_read_only_deadline() {
+    for (method, action, limit) in [
+        ("voice.handoff", "prepare", 130),
+        ("voice.initialize", "verify", 110),
+        ("voice.initialize", "prepare", 25),
+    ] {
+        let (timeout, write) = request_limits(method, &json!({"action":action}), true);
+        assert!(timeout > Duration::from_secs(limit) && !write);
+    }
+    assert_eq!(
+        request_limits("voice.handoff", &json!({"action":"apply"}), true),
+        (REQUEST_TIMEOUT, true)
+    );
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientView {
@@ -164,6 +197,15 @@ impl RuntimeSession {
             .try_send(Command::Reconnect)
             .map_err(|_| ClientError::new("CLIENT_BUSY", "连接正在恢复，请稍后重试。"))
     }
+    #[cfg(target_os = "macos")]
+    pub(crate) async fn foreground(
+        &self,
+        generation: u64,
+        params: Value,
+    ) -> Result<Value, ClientError> {
+        self.request(generation, "hooks.foreground", params, false)
+            .await
+    }
     pub async fn hooks(
         &self,
         generation: u64,
@@ -192,6 +234,7 @@ impl RuntimeSession {
             "ahatype.control" => "ahatype.control",
             "voice.setup" => "voice.setup",
             "voice.initialize" => "voice.initialize",
+            "voice.handoff" => "voice.handoff",
             "voice.configure" => "voice.configure",
             "voice.control" => "voice.control",
             "voice.transcript" => "voice.transcript",
@@ -295,6 +338,18 @@ impl RuntimeSession {
         )
         .await
     }
+    pub async fn device_control(
+        &self,
+        generation: u64,
+        request: Value,
+    ) -> Result<Value, ClientError> {
+        let write = !matches!(
+            request["control"]["action"].as_str(),
+            Some("readStandby" | "readLights" | "readRestore" | "verifyRestore")
+        );
+        self.request(generation, "device.control", request, write)
+            .await
+    }
     pub async fn device_connection(
         &self,
         generation: u64,
@@ -331,6 +386,19 @@ impl RuntimeSession {
     }
     pub async fn edit_oled(&self, generation: u64, request: Value) -> Result<Value, ClientError> {
         self.request(generation, "oled.edit", request, true).await
+    }
+    pub async fn preview_resource(
+        &self,
+        generation: u64,
+        resource_id: String,
+    ) -> Result<Value, ClientError> {
+        self.request(
+            generation,
+            "resource.preview",
+            json!({"resourceId":resource_id}),
+            false,
+        )
+        .await
     }
     pub async fn limit_resource(
         &self,
@@ -379,6 +447,7 @@ impl RuntimeSession {
         params: Value,
         mutation: bool,
     ) -> Result<Value, ClientError> {
+        let (timeout, mutation) = request_limits(method, &params, mutation);
         let (reply, result) = oneshot::channel();
         self.sender
             .try_send(Command::Request(Request {
@@ -386,7 +455,7 @@ impl RuntimeSession {
                 params,
                 generation,
                 mutation,
-                deadline: Instant::now() + REQUEST_TIMEOUT,
+                deadline: Instant::now() + timeout,
                 reply,
             }))
             .map_err(|_| ClientError::new("CLIENT_BUSY", "请求队列已满，请稍后重试。"))?;
@@ -532,7 +601,7 @@ impl Driver {
                     let expired: Vec<_> = pending.iter().filter(|(_, request)| request.deadline <= now).map(|(id, _)| id.clone()).collect();
                     for id in expired {
                         let request = pending.remove(&id).unwrap();
-                        let _ = request.reply.send(Err(ClientError::new("REQUEST_TIMEOUT", "Runtime 响应超时。写入任务请查询原任务结果。").unknown(request.mutation)));
+                        let _ = request.reply.send(Err(ClientError::new("REQUEST_TIMEOUT", if request.mutation{"Runtime 响应超时。写入任务请查询原任务结果。"}else{"读取超时，请重新检查设备。"}).unknown(request.mutation)));
                     }
                     if now >= heartbeat {
                         if now.duration_since(received) >= HEARTBEAT * 3 { break Some(ClientError::disconnected()); }

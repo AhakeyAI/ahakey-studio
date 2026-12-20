@@ -223,6 +223,10 @@ export function controlOperation(
 }
 
 export type SettingsPane =
+  | "releases"
+  | "support"
+  | "community"
+  | "language"
   | "bluetooth"
   | "inputMonitoring"
   | "microphone"
@@ -294,6 +298,61 @@ export function voiceRequest(
   return invoke("runtime_voice", { generation, method, params });
 }
 
+export type RestoreStatus = {
+  state:
+    | "never"
+    | "inProgress"
+    | "incomplete"
+    | "complete"
+    | "storageUnavailable"
+    | "unsupported";
+  attempt: number;
+  handled: boolean;
+};
+export type DeviceControl =
+  | { action: "presentation"; multi: boolean }
+  | { action: "readRestore" | "reconnect" }
+  | { action: "verifyRestore"; baseline: RestoreStatus }
+  | {
+      action: "restore";
+      baseline: RestoreStatus;
+      confirmed: true;
+      usbPowerConfirmed: true;
+    }
+  | { action: "readStandby" | "stopPreview" }
+  | { action: "mode"; baseline: number; mode: number }
+  | { action: "standby"; baseline: number; minutes: number }
+  | { action: "rename"; name: string }
+  | { action: "readLights"; mode: number }
+  | {
+      action: "light";
+      mode: number;
+      state: number;
+      baseline: number;
+      effect: number;
+    }
+  | { action: "preview"; effect: number; brightness: number };
+export function deviceControl(
+  generation: number,
+  deviceId: string,
+  connectionId: string,
+  control: DeviceControl,
+) {
+  requireDesktop();
+  return invoke<{
+    restore?: RestoreStatus;
+    defaultsMatch?: boolean;
+    minutes?: number;
+    mode?: number;
+    effect?: number;
+    effects?: number[];
+    acknowledged?: boolean;
+    preview?: boolean;
+  }>("runtime_device_control", {
+    generation,
+    request: { deviceId, connectionId, control },
+  });
+}
 export function hooksRequest(
   generation: number,
   method: "hooks.get" | "hooks.configure" | "hooks.decide" | "hooks.select",
@@ -307,7 +366,19 @@ export function hookConfig(tool: DeveloperTool): Promise<unknown> {
   return invoke("runtime_hook_config", { tool });
 }
 
-export type DeveloperTool = "codex" | "claude" | "cursor" | "kimi";
+export type DeveloperTool =
+  | "codex"
+  | "claude"
+  | "cursor"
+  | "kimi"
+  | "workBuddy"
+  | "copilot"
+  | "antigravity"
+  | "openCode"
+  | "cline"
+  | "pi"
+  | "openClaw"
+  | "deepSeekHarness";
 
 export interface ToolIntegrationStatus {
   installed: boolean;
