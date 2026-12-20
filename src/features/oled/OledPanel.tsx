@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Playback } from "./Playback";
 import { Dialog } from "../../components/Dialog";
 import {
   describeError,
@@ -23,6 +24,7 @@ import { OperationDialog } from "../tasks/OperationDialog";
 import { ImageComposer, inspectImage, type ImageSource } from "./ImageComposer";
 import { targetLabel } from "./model";
 import {
+  clearScreenResource,
   adoptScreen,
   beginScreen,
   markScreen,
@@ -88,6 +90,7 @@ export function OledPanel({
     target: OledTarget;
     selection: number;
   } | null>(null);
+  const [preview, showPreview] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const live = useRef(runtime),
     alive = useRef(true),
@@ -584,6 +587,45 @@ export function OledPanel({
             >
               选择图片或动图…
             </button>
+            {selectedSlot?.resource && (
+              <div className="voice-actions">
+                {runtime.inspection?.methods.includes("resource.preview") && (
+                  <button
+                    disabled={!ready || preparing}
+                    onClick={() => showPreview(true)}
+                  >
+                    预览画面
+                  </button>
+                )}
+                <button
+                  disabled={locked || !!pending || loading}
+                  title="清空本地素材，保留键盘上的画面"
+                  onClick={() => {
+                    ++selection.current;
+                    setReview(null);
+                    setError(null);
+                    if (fileInput.current) fileInput.current.value = "";
+                    controller.commit((w) =>
+                      clearScreenResource(w, device.deviceId, selectedTarget),
+                    );
+                  }}
+                >
+                  清空本地素材
+                </button>
+                {preview && (
+                  <Playback
+                    key={
+                      runtime.generation +
+                      ":" +
+                      selectedSlot.resource.resourceId
+                    }
+                    resource={selectedSlot.resource}
+                    generation={runtime.generation}
+                    onClose={() => showPreview(false)}
+                  />
+                )}
+              </div>
+            )}
             {selectedSlot?.resource ? (
               <p>
                 {selectedSlot.filename} · {selectedSlot.resource.frameCount} 帧

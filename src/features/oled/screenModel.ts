@@ -136,6 +136,35 @@ export function beginScreen(
     },
   };
 }
+// Clear local artwork only. The "done" artwork also owns its derived mode default.
+export function clearScreenResource(
+  workspace: Workspace,
+  deviceId: string,
+  target: OledTarget,
+): Workspace {
+  const draft = workspace.screenDrafts[deviceId];
+  if (!draft) return workspace;
+  const slots = { ...draft.slots };
+  let counter = draft.counter;
+  const targets: OledTarget[] = [target];
+  if (target.kind === "modeState" && target.state === "done")
+    targets.push({ kind: "modeDefault", mode: target.mode });
+  for (const item of targets) {
+    const id = slotId(item);
+    const old = slots[id];
+    if (old)
+      slots[id] = {
+        target: item,
+        baseline: old.baseline,
+        revision: ++counter,
+        dirty: false,
+      };
+  }
+  return {
+    ...workspace,
+    screenDrafts: { ...workspace.screenDrafts, [deviceId]: { counter, slots } },
+  };
+}
 export function setScreenResources(
   workspace: Workspace,
   deviceId: string,
