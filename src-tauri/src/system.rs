@@ -1,10 +1,14 @@
-//! Fixed system-settings destinations; the WebView cannot supply an arbitrary URL or command.
+//! Fixed Studio destinations; the WebView cannot supply an arbitrary URL or command.
 use crate::runtime_client::ClientError;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsPane {
+    Releases,
+    Community,
+    Support,
+    Language,
     Bluetooth,
     InputMonitoring,
     Microphone,
@@ -16,6 +20,10 @@ pub enum SettingsPane {
 impl SettingsPane {
     fn url(&self) -> &'static str {
         match self {
+            Self::Releases => "https://github.com/AhakeyAI/ahakey-studio/releases",
+            Self::Community => "https://github.com/AhakeyAI",
+            Self::Support => "https://work.weixin.qq.com/kfid/kfc00ca7ee781639e5d",
+            Self::Language => "x-apple.systempreferences:com.apple.Localization-Settings.extension",
             Self::Dictation => "x-apple.systempreferences:com.apple.Keyboard-Settings.extension",
             Self::Siri => "x-apple.systempreferences:com.apple.Siri-Settings.extension",
             Self::Bluetooth => {
