@@ -8,11 +8,19 @@ import {
 } from "../../runtime/client";
 import type { ClientView } from "../../runtime/types";
 
-const names: Record<DeveloperTool, string> = {
+export const names: Record<DeveloperTool, string> = {
   codex: "Codex",
   claude: "Claude Code",
   cursor: "Cursor",
   kimi: "Kimi Code",
+  copilot: "GitHub Copilot CLI",
+  workBuddy: "WorkBuddy",
+  antigravity: "Antigravity",
+  openCode: "OpenCode V2",
+  cline: "Cline CLI",
+  pi: "Pi",
+  openClaw: "OpenClaw",
+  deepSeekHarness: "DeepSeek Harness",
 };
 
 export function ToolConnection({ runtime }: { runtime: ClientView }) {
@@ -38,14 +46,68 @@ export function ToolConnection({ runtime }: { runtime: ClientView }) {
   );
 }
 
+export function HookDirectory({ runtime }: { runtime: ClientView }) {
+  const [more, expand] = useState(false);
+  const active =
+    runtime.status === "connected" &&
+    runtime.inspection?.snapshot.hooks?.preferences.enabled;
+  return (
+    <section className="hook-directory" aria-label="状态钩子">
+      <div className="directory-heading">
+        <h3>状态钩子</h3>
+        <i className={"status-dot " + (active ? "green" : "gray")} />
+        {active ? "后台运行中" : "联动未开启"}
+      </div>
+      <div className="hook-rows">
+        {(["claude", "cursor", "codex", "kimi"] as const).map((tool) => (
+          <Connection key={tool} tool={tool} runtime={runtime} compact />
+        ))}
+      </div>
+      <details
+        className="secondary-details"
+        onToggle={(e) => expand(e.currentTarget.open)}
+      >
+        <summary>添加状态同步工具</summary>
+        {runtime.inspection?.methods.includes("hooks.hostEvent") && (
+          <p className="field-hint">
+            Orca、T3 Code 和 LobeHub 通过底层工具的 Hook
+            识别。接入对应工具后，在宿主里新建会话即可。
+          </p>
+        )}
+        {more && (
+          <div className="hook-rows">
+            {(
+              [
+                "copilot",
+                "workBuddy",
+                "antigravity",
+                "openCode",
+                "cline",
+                "pi",
+                "openClaw",
+                "deepSeekHarness",
+              ] as const
+            ).map((tool) => (
+              <Connection key={tool} tool={tool} runtime={runtime} compact />
+            ))}
+          </div>
+        )}
+      </details>
+    </section>
+  );
+}
+
 function Connection({
   tool,
   runtime,
+  compact = false,
 }: {
   tool: DeveloperTool;
+  compact?: boolean;
   runtime: ClientView;
 }) {
   const name = names[tool];
+  const passive = !["codex", "cursor", "claude"].includes(tool);
   const [status, setStatus] = useState<ToolIntegrationStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,7 +176,7 @@ function Connection({
       setBusy(false);
     }
   }
-  return (
+  const content = (
     <section
       className="system-card codex-connection"
       aria-label={`${name} 接入`}
@@ -123,7 +185,13 @@ function Connection({
         <h3>连接 {name}</h3>
         <span>{label}</span>
       </div>
-      {tool === "kimi" ? <p>批准操作仍在 Kimi 中完成。</p> : null}
+      {passive ? (
+        <p>
+          {tool === "kimi"
+            ? "批准操作仍在 Kimi 中完成。"
+            : "仅同步任务状态，审批在工具中完成。"}
+        </p>
+      ) : null}
       {status && !status.detected ? (
         <p className="field-hint">请先启动 {name}，创建用户配置。</p>
       ) : null}
@@ -136,7 +204,7 @@ function Connection({
                 ? "在 Claude Code 输入 /hooks 检查接入，然后开始新会话。"
                 : tool === "cursor"
                   ? "在 Cursor 设置的 Hooks 中检查接入，然后开始新会话。"
-                  : "开始一个新的 Kimi Code 会话使配置生效。"}
+                  : "开始一个新的 " + name + " 会话使配置生效。"}
           </p>
           {enabled && event ? (
             <p role="status">
@@ -170,7 +238,7 @@ function Connection({
                 }
                 onClick={() => void enable()}
               >
-                {tool === "kimi" ? "启用状态同步" : "启用手动联动"}
+                {passive ? "启用状态同步" : "启用手动联动"}
               </button>
             </div>
           ) : null}
@@ -179,8 +247,13 @@ function Connection({
       {review ? (
         <div className="inline-notice">
           <p>
-            接入当前用户的所有 {name} 项目，写入 {status?.configPath}
-            。原配置会备份。
+            接入当前用户的所有 {name} 项目，写入 {status?.configPath}。
+            {passive && tool !== "kimi"
+              ? "卸载只移除 Studio 管理的条目。"
+              : "原配置会备份。"}
+            {tool === "openCode"
+              ? "将安装 OpenCode V2 插件依赖 @opencode/plugin。"
+              : ""}
           </p>
           <p>项目路径和工具参数仅发送给本机后台。</p>
           <button
@@ -221,5 +294,27 @@ function Connection({
         </p>
       ) : null}
     </section>
+  );
+  if (!compact) return content;
+  return (
+    <details className="hook-row">
+      <summary>
+        <img
+          width="28"
+          height="28"
+          src={
+            "/StatusHookIcons/" +
+            tool +
+            (["kimi", "cline", "openCode", "pi"].includes(tool)
+              ? ".svg"
+              : ".png")
+          }
+          alt=""
+        />
+        <strong>{tool === "cursor" ? "GrokBuild / Cursor" : name}</strong>
+        <span>{error ? "检查失败" : label}</span>
+      </summary>
+      {content}
+    </details>
   );
 }

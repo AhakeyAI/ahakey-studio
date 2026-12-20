@@ -24,7 +24,7 @@ pub enum Action {
     Install,
     Remove,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub installed: bool,
@@ -40,6 +40,8 @@ pub enum Tool {
     Claude,
     Cursor,
     Kimi,
+    #[serde(rename = "workBuddy")]
+    WorkBuddy,
 }
 impl Tool {
     pub fn id(self) -> &'static str {
@@ -48,6 +50,7 @@ impl Tool {
             Self::Claude => "claude",
             Self::Cursor => "cursor",
             Self::Kimi => "kimi",
+            Self::WorkBuddy => "workBuddy",
         }
     }
     pub fn folder(self) -> &'static str {
@@ -56,10 +59,12 @@ impl Tool {
             Self::Claude => ".claude",
             Self::Cursor => ".cursor",
             Self::Kimi => ".kimi-code",
+            Self::WorkBuddy => ".workbuddy",
         }
     }
     fn events(self) -> &'static [&'static str] {
         match self {
+            Self::WorkBuddy => &["UserPromptSubmit", "Stop", "SessionEnd"],
             Self::Cursor => &[
                 "sessionStart",
                 "sessionEnd",
@@ -229,7 +234,7 @@ impl Integration {
     }
     fn config(&self) -> PathBuf {
         self.home.join(match self.tool {
-            Tool::Claude => "settings.json",
+            Tool::Claude | Tool::WorkBuddy => "settings.json",
             Tool::Kimi => "config.toml",
             _ => "hooks.json",
         })
@@ -249,12 +254,13 @@ impl Integration {
                 self.tool.id(),
                 quote(&self.discovery)
             );
-            let timeout =
-                if matches!(*event, "SessionEnd" | "sessionEnd") || self.tool == Tool::Kimi {
-                    3
-                } else {
-                    70
-                };
+            let timeout = if matches!(*event, "SessionEnd" | "sessionEnd")
+                || matches!(self.tool, Tool::Kimi | Tool::WorkBuddy)
+            {
+                3
+            } else {
+                70
+            };
             let groups = match self.tool {
                 Tool::Cursor => json!([{"command":command,"timeout":timeout}]),
                 Tool::Kimi => json!([{"event":event,"command":command,"timeout":timeout}]),
