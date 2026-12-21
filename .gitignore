@@ -36,6 +36,7 @@ playwright-report/
 
 # Staged native bundle components
 src-tauri/resources/bin/
+src-tauri/resources/windows/
 
 # Python build helpers
 __pycache__/

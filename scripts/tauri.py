@@ -8,8 +8,12 @@ from native_signing import signing_identity
 root = Path(__file__).resolve().parents[1]
 environment = os.environ.copy()
 arguments = sys.argv[1:]
-local_bundle = sys.platform == 'darwin' and arguments[:1] == ['build'] and ('--debug' in arguments or '-d' in arguments) and '--no-bundle' not in arguments
-if sys.platform == 'darwin':
+# Signing belongs to the target. A Windows cross-build on a Mac needs no Apple identity.
+target = next((arguments[i+1] for i, arg in enumerate(arguments[:-1]) if arg in ('--target', '-t')), '')
+target = next((arg.split('=', 1)[1] for arg in arguments if arg.startswith('--target=')), target)
+macos = sys.platform == 'darwin' and (not target or 'apple-darwin' in target)
+local_bundle = macos and arguments[:1] == ['build'] and ('--debug' in arguments or '-d' in arguments) and '--no-bundle' not in arguments
+if macos:
     identity = signing_identity(root, environment)
     environment['APPLE_SIGNING_IDENTITY'] = identity
     if identity == '-':
@@ -24,7 +28,7 @@ if local_bundle:
         raise SystemExit('Local debug signing supports --bundles app. Use a release build for distribution installers.')
     if '--no-sign' not in arguments:
         arguments += ['--no-sign']
-result = subprocess.call([str(root / 'node_modules/.bin/tauri'), *arguments], cwd=root, env=environment)
+result = subprocess.call(['node', str(root / 'node_modules/@tauri-apps/cli/tauri.js'), *arguments], cwd=root, env=environment)
 if result:
     raise SystemExit(result)
 if local_bundle:
