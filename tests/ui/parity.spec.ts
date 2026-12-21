@@ -77,7 +77,7 @@ test.beforeEach(async ({ page }) => {
           canAuthorize: w.terminal === "accessibility",
         };
       }
-      if (cmd === "check_release") return "0.2.1";
+      if (cmd === "check_release") return "0.2.2";
       if (cmd === "download_release" || cmd === "open_release") {
         w.received.push({
           cmd,
@@ -85,7 +85,7 @@ test.beforeEach(async ({ page }) => {
           reveal: args.reveal,
         });
         if (w.rejectUpdate) throw new Error("digest");
-        return "AhaKey-Studio-v0.2.1-macos-aarch64.dmg";
+        return "AhaKey-Studio-v0.2.2-macos-aarch64.dmg";
       }
       if (cmd === "runtime_voice" && args.method === "voice.handoff") {
         w.received.push(args.params);
@@ -217,19 +217,19 @@ test("downloading and opening a verified update take separate explicit actions",
   await page.keyboard.press("Escape");
   await more(page, "关于 AhaKey");
   await press(page, "检查更新");
-  await expect(page.getByRole("dialog")).toContainText("0.2.1");
+  await expect(page.getByRole("dialog")).toContainText("0.2.2");
   expect(await commands(page)).toEqual([]);
   await press(page, "下载并校验");
   await expect(page.getByText(/已验证并保存/)).toBeVisible();
   expect(await commands(page)).toEqual([
-    { cmd: "download_release", requested: "0.2.1" },
+    { cmd: "download_release", requested: "0.2.2" },
   ]);
   await press(page, "在访达中显示");
   await press(page, "打开安装包");
   expect((await commands(page)).slice(1)).toEqual(
     [true, false].map((reveal) => ({
       cmd: "open_release",
-      requested: "0.2.1",
+      requested: "0.2.2",
       reveal,
     })),
   );
