@@ -9,6 +9,7 @@ const isMac = host.startsWith("Mac");
 const isWindows = host.startsWith("Win");
 export const platform = {
   ...(isWindows ? windows : macos),
+  localWhisper: isWindows,
   island: isMac,
   nativeSettings: isMac || isWindows,
 };

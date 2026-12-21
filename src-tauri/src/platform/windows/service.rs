@@ -43,7 +43,7 @@ impl ManagedService {
     pub async fn set_input_monitor(&self, _enabled: bool) -> Result<InputSettings, ClientError> {
         Err(ClientError::new(
             "UNSUPPORTED_PLATFORM",
-            "此 Windows 版本不提供按键监听。",
+            "Windows 随后台启动 Voice 键监听。",
         ))
     }
     pub async fn status(&self) -> Result<Status, ClientError> {
@@ -105,6 +105,8 @@ impl ManagedService {
             .env_remove("AHAKEY_RUNTIME_DISCOVERY");
         if self.mock {
             command.arg("--mock");
+        } else {
+            command.arg("--input-monitor");
         }
         let child = command.spawn().map_err(failure)?;
         let pid = child.id();

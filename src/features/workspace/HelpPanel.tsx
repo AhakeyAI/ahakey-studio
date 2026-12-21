@@ -62,7 +62,9 @@ const topics = (
       available: platform.voice,
       icon: "microphone",
       paragraphs: [
-        "在“语音输入”中授权并选择输入设备。Voice 键需发送 F18，支持按住或点击录音。",
+        platform.localWhisper
+          ? "在“语音输入”中下载模型并试录。给当前模式的 Voice 键写入本地转写预设，选择输入设备及关联键盘，启用按键录音并保存。"
+          : "在“语音输入”中授权并选择输入设备。Voice 键需发送 F18，支持按住或点击录音。",
       ],
     },
   ] as Topic[]

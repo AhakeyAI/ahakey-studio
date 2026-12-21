@@ -107,7 +107,11 @@ export function SupportButton({ open }: { open: () => void }) {
 
 export function VoiceBridge({ runtime }: { runtime: ClientView }) {
   const voice = runtime.inspection?.snapshot.voice;
-  const live = runtime.status === "connected" && voice?.available;
+  const live =
+    runtime.status === "connected" &&
+    voice?.available &&
+    (!platform.localWhisper ||
+      (voice.speech === "granted" && voice.microphone === "granted"));
   return (
     <>
       <dt>语音桥</dt>

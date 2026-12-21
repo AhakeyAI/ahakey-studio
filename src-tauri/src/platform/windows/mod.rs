@@ -21,6 +21,7 @@ pub(crate) fn background_command(path: &Path) -> Command {
 }
 pub(crate) fn settings_url(pane: &SettingsPane) -> Option<&'static str> {
     match pane {
+        SettingsPane::Microphone => Some("ms-settings:privacy-microphone"),
         SettingsPane::Bluetooth => Some("ms-settings:bluetooth"),
         SettingsPane::Language => Some("ms-settings:regionlanguage"),
         _ => None,
@@ -42,6 +43,10 @@ fn settings_and_hook_paths_are_windows_native() {
         Some("ms-settings:bluetooth")
     );
     assert_eq!(settings_url(&SettingsPane::InputMonitoring), None);
+    assert_eq!(
+        settings_url(&SettingsPane::Microphone),
+        Some("ms-settings:privacy-microphone")
+    );
     assert_eq!(
         quote(Path::new(r"C:\AhaKey Studio\ahakey-hook.exe")),
         r#""C:\AhaKey Studio\ahakey-hook.exe""#

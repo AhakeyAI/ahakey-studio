@@ -344,6 +344,7 @@ export function KeymapPanel({
         });
   const consumerSupported =
     platform.voice &&
+    !platform.localWhisper &&
     selected === 0 &&
     device.information?.capabilities.consumerRoutes === "supported";
   const displayedAction = editing

@@ -226,8 +226,9 @@ export function AhaTypePanel({ runtime }: { runtime: ClientView }) {
       {platform.voice && (
         <>
           <p className="field-hint">
-            先通过 macOS 语音识别得到文字，再交给 AhaType 整理；AhaType
-            不接收录音。
+            {platform.localWhisper
+              ? "Whisper 在本机转写后，AhaType 仅接收文字进行整理。"
+              : "先通过 macOS 语音识别得到文字，再交给 AhaType 整理。AhaType 不接收录音。"}
           </p>
           <label className="ahatype-toggle">
             <input

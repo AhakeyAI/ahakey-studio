@@ -1,8 +1,14 @@
+import { platform } from "../../platform";
+import { LocalSpeech } from "../../platform/windows/LocalSpeech";
 import { VoiceSetupPanel } from "./VoiceSetupPanel";
 import { ahaTypeError } from "../ahatype/model";
 import { DeferredTranscripts } from "./DeferredTranscripts";
 import { useState } from "react";
-import type { ClientView, VoicePreferences } from "../../runtime/types";
+import type {
+  ClientView,
+  VoicePreferences,
+  VoiceView,
+} from "../../runtime/types";
 import {
   describeError,
   voiceRequest,
@@ -10,7 +16,7 @@ import {
   type SettingsPane,
 } from "../../runtime/client";
 
-export const voiceStatus: Record<string, string> = {
+const statuses: Record<string, string> = {
   unavailable: "语音组件未就绪",
   idle: "就绪",
   recording: "正在录音",
@@ -20,6 +26,15 @@ export const voiceStatus: Record<string, string> = {
   completed: "转写完成",
   failed: "未完成",
 };
+export function voiceStatus(view?: VoiceView | null) {
+  if (platform.localWhisper && view?.status === "idle") {
+    if (view.speech === "loading" || view.speech === "downloading")
+      return "正在准备模型";
+    if (view.speech !== "granted") return "模型未就绪";
+    if (view.microphone !== "granted") return "麦克风未就绪";
+  }
+  return statuses[view?.status ?? "unavailable"] ?? view?.status ?? "未就绪";
+}
 const permissions: Record<string, string> = {
   unknown: "未知",
   notDetermined: "待授权",
@@ -28,7 +43,10 @@ const permissions: Record<string, string> = {
 };
 const errors: Record<string, string> = {
   VOICE_UNAVAILABLE: "语音组件未就绪，请更新并重启 Runtime。",
-  VOICE_PERMISSION_REQUIRED: "请先授予麦克风与语音识别权限。",
+  VOICE_PERMISSION_REQUIRED: platform.localWhisper
+    ? "请先准备本地模型并检查默认麦克风。"
+    : "请先授予麦克风与语音识别权限。",
+  VOICE_MICROPHONE_DENIED: "请在 Windows 设置中允许桌面应用访问麦克风。",
   VOICE_DEVICE_NOT_READY:
     "关联键盘尚未连接，或当前模式尚未读取。请连接后再保存。",
   VOICE_INPUT_REQUIRED: "请启用后台输入监听，并选择当前 AhaKey 输入设备。",
@@ -41,7 +59,9 @@ const errors: Record<string, string> = {
   VOICE_RECOGNIZER_UNAVAILABLE: "当前语言的语音识别暂不可用。",
   VOICE_MICROPHONE_UNAVAILABLE: "没有可用的麦克风输入。",
   VOICE_RECORDING_FAILED: "无法启动麦克风录音。",
-  VOICE_RECOGNITION_FAILED: "语音识别失败，请检查权限与网络后重试。",
+  VOICE_RECOGNITION_FAILED: platform.localWhisper
+    ? "本地转写失败，请重新试录。"
+    : "语音识别失败，请检查权限与网络后重试。",
   VOICE_FINALIZATION_TIMEOUT: "等待最终转写超时，结果没有自动输出。",
   VOICE_NO_SPEECH: "没有识别到语音。",
 };
@@ -98,6 +118,10 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
       view?.status ?? "",
     );
   const ready = connected && supported && view?.available;
+  const canRecord =
+    ready &&
+    (!platform.localWhisper ||
+      (view.microphone === "granted" && view.speech === "granted"));
   async function run(
     method: "voice.configure" | "voice.control",
     params: unknown,
@@ -138,7 +162,8 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
           ))
       }
     >
-      {runtime.inspection?.methods.includes("voice.setup") &&
+      {!platform.localWhisper &&
+        runtime.inspection?.methods.includes("voice.setup") &&
         runtime.inspection.methods.includes("configuration.readComponent") && (
           <VoiceSetupPanel
             runtime={runtime}
@@ -164,74 +189,86 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
             : "短按录音，再次短按结束"}
         </p>
       ) : null}
-      <div className="system-card">
-        <h3>权限</h3>
-        <dl className="permission-list">
-          <div>
-            <dt>麦克风</dt>
-            <dd>{permissions[view?.microphone ?? "unknown"]}</dd>
-          </div>
-          <div>
-            <dt>语音识别</dt>
-            <dd>{permissions[view?.speech ?? "unknown"]}</dd>
-          </div>
-          <div>
-            <dt>辅助功能</dt>
-            <dd>{view?.accessibility ? "已授权" : "未授权"}</dd>
-          </div>
-        </dl>
-        <div className="voice-actions">
-          <button
-            disabled={
-              !ready ||
-              busy ||
-              (active &&
-                !["finalizing", "processing"].includes(view?.status ?? ""))
-            }
-            onClick={() => control("permissions")}
-          >
-            请求语音权限
-          </button>
-          <button disabled={!ready || busy} onClick={() => control("refresh")}>
-            刷新权限
-          </button>
-        </div>
-        <details className="secondary-details">
-          <summary>打开系统权限设置</summary>
+      {platform.localWhisper ? (
+        <LocalSpeech
+          view={view}
+          disabled={!ready || busy || !!active}
+          control={control}
+          openMicrophone={() => openPermission("microphone")}
+        />
+      ) : (
+        <div className="system-card">
+          <h3>权限</h3>
+          <dl className="permission-list">
+            <div>
+              <dt>麦克风</dt>
+              <dd>{permissions[view?.microphone ?? "unknown"]}</dd>
+            </div>
+            <div>
+              <dt>语音识别</dt>
+              <dd>{permissions[view?.speech ?? "unknown"]}</dd>
+            </div>
+            <div>
+              <dt>辅助功能</dt>
+              <dd>{view?.accessibility ? "已授权" : "未授权"}</dd>
+            </div>
+          </dl>
           <div className="voice-actions">
             <button
-              disabled={busy}
-              onClick={() => openPermission("microphone")}
+              disabled={
+                !ready ||
+                busy ||
+                (active &&
+                  !["finalizing", "processing"].includes(view?.status ?? ""))
+              }
+              onClick={() => control("permissions")}
             >
-              麦克风设置
+              请求语音权限
             </button>
             <button
-              disabled={busy}
-              onClick={() => openPermission("speechRecognition")}
+              disabled={!ready || busy}
+              onClick={() => control("refresh")}
             >
-              语音识别设置
-            </button>
-            <button
-              disabled={busy}
-              onClick={() => openPermission("accessibility")}
-            >
-              辅助功能设置
+              刷新权限
             </button>
           </div>
-        </details>
-      </div>
+          <details className="secondary-details">
+            <summary>打开系统权限设置</summary>
+            <div className="voice-actions">
+              <button
+                disabled={busy}
+                onClick={() => openPermission("microphone")}
+              >
+                麦克风设置
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => openPermission("speechRecognition")}
+              >
+                语音识别设置
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => openPermission("accessibility")}
+              >
+                辅助功能设置
+              </button>
+            </div>
+          </details>
+        </div>
+      )}
       <div className="system-card">
         <h3>试录</h3>
         <p role="status">
           {view?.capturePhase === "starting"
             ? "正在启动麦克风，就绪后说话"
-            : (voiceStatus[view?.status ?? "unavailable"] ?? view?.status)}
+            : voiceStatus(view)}
           ， 按键录音{view?.preferences.enabled ? "已启用" : "未启用"}
         </p>
         <div className="voice-actions">
           <button
             disabled={
-              !ready ||
+              !canRecord ||
               busy ||
               (active &&
                 !["finalizing", "processing"].includes(view?.status ?? ""))
@@ -306,7 +343,11 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
             )}
           </select>
         </label>
-        <p className="field-hint">Voice 键需设为 F18。</p>
+        <p className="field-hint">
+          {platform.localWhisper
+            ? "在当前模式将 Voice 键设为“本地转写 · F18”，再选择对应输入设备和关联键盘。"
+            : "Voice 键需设为 F18。"}
+        </p>
         {combined ? (
           <>
             <label>
@@ -363,7 +404,13 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
             <option value="toggle">点击开始，再次点击结束</option>
           </select>
         </label>
-        {combined && draft.trigger === "combined" ? (
+        {combined &&
+        draft.trigger === "combined" &&
+        !(
+          platform.localWhisper &&
+          view?.appliedRoute?.settings.preset === "appTranscription" &&
+          view.preferences.deviceId === draft.deviceId
+        ) ? (
           <>
             <label>
               长按判定时间（毫秒）
@@ -401,27 +448,33 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
             <option value="ja-JP">日本語</option>
           </select>
         </label>
-        <label className="voice-check">
-          <input
-            type="checkbox"
-            checked={draft.onDeviceOnly}
-            onChange={(e) =>
-              setDraft({ ...draft, onDeviceOnly: e.target.checked })
-            }
-          />
-          仅本机识别
-        </label>
-        <p className="field-hint">关闭后，Apple Speech 可能联网处理音频。</p>
-        <label className="voice-check">
-          <input
-            type="checkbox"
-            checked={draft.autoInsert}
-            onChange={(e) =>
-              setDraft({ ...draft, autoInsert: e.target.checked })
-            }
-          />
-          按键录音结束后输入到当前文本框
-        </label>
+        {!platform.localWhisper && (
+          <>
+            <label className="voice-check">
+              <input
+                type="checkbox"
+                checked={draft.onDeviceOnly}
+                onChange={(e) =>
+                  setDraft({ ...draft, onDeviceOnly: e.target.checked })
+                }
+              />
+              仅本机识别
+            </label>
+            <p className="field-hint">
+              关闭后，Apple Speech 可能联网处理音频。
+            </p>
+            <label className="voice-check">
+              <input
+                type="checkbox"
+                checked={draft.autoInsert}
+                onChange={(e) =>
+                  setDraft({ ...draft, autoInsert: e.target.checked })
+                }
+              />
+              按键录音结束后输入到当前文本框
+            </label>
+          </>
+        )}
         <label className="voice-check">
           <input
             type="checkbox"
@@ -432,8 +485,17 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
         </label>
         <button
           className="primary-button"
-          disabled={combined && !validThreshold}
-          onClick={() => run("voice.configure", draft)}
+          disabled={
+            (combined && !validThreshold) || (draft.enabled && !canRecord)
+          }
+          onClick={() =>
+            run(
+              "voice.configure",
+              platform.localWhisper
+                ? { ...draft, autoInsert: false, onDeviceOnly: true }
+                : draft,
+            )
+          }
         >
           保存录音设置
         </button>

@@ -400,8 +400,8 @@ export default function App() {
     lever: "拨杆档位由键盘实时上报，切换实体拨杆可查看变化。",
     mode: "短按实体 Mode 键切换模式。双击左侧模式名称可重命名。",
   };
-  const status = platform.voice && runtime.inspection?.snapshot.voice?.status;
-  const voice = online && status ? (voiceStatus[status] ?? "未就绪") : "未连接";
+  const voiceView = platform.voice && runtime.inspection?.snapshot.voice;
+  const voice = online && voiceView ? voiceStatus(voiceView) : "未连接";
   const unchecked =
     16 -
     Object.values(
@@ -881,6 +881,7 @@ export default function App() {
             />
           )}
           {platform.voice &&
+            !platform.localWhisper &&
             sheet === "voice" &&
             device &&
             runtime.inspection?.methods.includes("voice.handoff") && (

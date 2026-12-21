@@ -30,7 +30,16 @@ npm run tauri dev
 
 新增系统能力时先在目标平台实现，在 `src/platform/` 声明可用范围。公共页面按能力显示入口。原生文件单独暂存到 `resources/bin/` 和 `resources/windows/`，各自的 Tauri 配置将对应文件映射到包内 `bin/`。
 
-Windows 预览版保留设备读写、灯效、屏幕、开发工具接入和屏幕审批。语音录入、实体审批键、固件升级与应用更新尚未开放。在 Windows 上设置 `AHAKEY_RUNTIME_BINARY` 后运行 `cargo test --manifest-path src-tauri/Cargo.toml --test windows_service -- --ignored` 可用模拟设备检查后台启停、复用及外部进程保护。
+Windows 预览版保留设备读写、灯效、屏幕、开发工具接入和屏幕审批。已接入 Voice 键和 Whisper 本地转写。实体审批键、固件升级与应用更新尚未开放。在 Windows 上设置 `AHAKEY_RUNTIME_BINARY` 后运行 `cargo test --manifest-path src-tauri/Cargo.toml --test windows_service -- --ignored` 可用模拟设备检查后台启停、复用及外部进程保护。
+
+### Windows 本地语音
+
+1. 使用带 Windows 语音模块的 Runtime。Studio 会在启动内置 Runtime 时开启 `--input-monitor`。独立运行时需要自行传入这个选项。
+2. 打开“语音输入”，点击“下载并准备模型”。首次下载约 60 MB 的 [Whisper Base Q5 多语言模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin)。离线安装可将该文件放入 `%LOCALAPPDATA%\AhaKey\runtime\models\` 后刷新状态。Runtime 会校验文件。
+3. 在 Windows 设置中允许桌面应用访问麦克风。选择识别语言并保存后，可用“开始试录”和“结束录音”检查默认麦克风，无需连接键盘。
+4. 在当前模式选择 Voice 键，将“本地转写 · F18”写入键盘。在“语音输入”选择对应输入设备和关联键盘，选择“按住录音，松开结束”，启用 Voice 键并保存。需要在其他模式使用时也要配置该模式的 Voice 键。
+
+单次录音最长 120 秒，结束后在本机识别并显示文字，可手动复制。只有在启用 AhaType 且该模式的本次手势配置了整理时才会上传转写文字。Windows 版暂不自动粘贴到其他应用。
 
 ## 当前实现
 
@@ -52,7 +61,7 @@ Studio 启动后常驻菜单栏。关闭主窗口会销毁 WebView 并释放页�
 
 后台使用当前 GUI 会话的 launchd job 与独立 supervisor。Runtime 异常退出后以 1、2、4 秒退避，最多自动重启三次；预算用尽后需手动恢复。预算属于本次开机，重启后不会沿用旧故障预算。plist 放在应用数据目录的 `runtime-session` 中，不安装到 `~/Library/LaunchAgents`，电脑重启后不会因登录扫描而自启。
 
-Studio 直接通过 discovery 和认证 WebSocket 对接 Rust Runtime。已运行的外部 Runtime 只附着，不按保存的 PID 关闭；未运行时启动随包 Runtime。启动检查以 Runtime 自身的所有权锁为准。已接入 macOS Apple Speech 语音与 Claude Code／Cursor／Codex／Kimi Code Hook。
+Studio 直接通过 discovery 和认证 WebSocket 对接 Rust Runtime。已运行的外部 Runtime 只附着，不按保存的 PID 关闭；未运行时启动随包 Runtime。启动检查以 Runtime 自身的所有权锁为准。已接入 Windows Whisper、macOS Apple Speech 与 Claude Code／Cursor／Codex／Kimi Code Hook。
 
 “系统与权限”中可保存后台输入观察开关，默认关闭。设置在下一次后台启动时生效，保存开关不会重启 Runtime 或中断现有任务；可在同页关闭并重新启动后台来应用。Runtime 通过 `--input-monitor` 启动随包 helper，并管理其生命周期；模拟模式不会启动真实监听。独立启动的 Runtime 仍从原启动来源配置，Studio 不接管它。权限页直接使用 Runtime 的状态，兼容旧版缺少 `snapshot.input` 的情况；不读取 Studio 自身的授权来推断后台是否获准，也不保存按键内容。蓝牙授权尚无 Runtime 查询接口，界面提供系统设置入口，不推断授权结果。
 
@@ -156,7 +165,7 @@ Apache-2.0，见 [LICENSE](LICENSE)。
 
 先在相邻 Runtime 仓库运行 `cargo build --bins --locked`，再启动或打包 Studio。原生准备脚本会构建并包含 `AhaKey Speech.app` 和 `ahakey-hook`。
 
-- 语音输入：Apple Speech 实时转写、按住／点击 F18 录音、原生悬浮窗、复制与原输入框自动粘贴。先启用后台输入观察并重启 Runtime，再请求麦克风／语音识别权限，选择当前输入设备并保存。自动粘贴另需辅助功能授权。试录只预览，不自动粘贴。
+- macOS 语音输入：Apple Speech 实时转写、按住／点击 F18 录音、原生悬浮窗、复制与原输入框自动粘贴。先启用后台输入观察并重启 Runtime，再请求麦克风／语音识别权限，选择当前输入设备并保存。自动粘贴另需辅助功能授权。试录只预览，不自动粘贴。
 - 开发工具接入：在新手引导中选择工具并安装用户级 Hook。Claude Code、Codex 支持审批请求，Cursor 支持 Shell 和 MCP 审批；Kimi Code 2.x 同步状态，审批仍在 Kimi 中处理。
 - Runtime 重启或设备重连后，根据稳定 HID 身份恢复语音，根据原 BLE 设备及模式恢复手动 AI 联动；无稳定身份的旧输入组件仍需重新选择。自动批准、会话和待审批不恢复。退出 Studio 后 Runtime 继续处理已启用的功能。
 - AhaType 云端账户、会员额度、微信充值与兑换已接入，短按/长按云端整理策略随 Voice 预设写入；已启用的工具联动可以向键盘发送工作状态灯光命令。原生真人录音、输入输出、真实工具会话与实体拨杆仍需验收；真实云账户、微信支付和兑换同样需要发布前验收，UI 测试使用模拟数据。

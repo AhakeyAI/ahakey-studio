@@ -1,3 +1,4 @@
+import { platform } from "../../platform";
 import { openAhaType } from "../ahatype/model";
 import type {
   Action,
@@ -8,8 +9,10 @@ import { ActionEditor } from "./ActionEditor";
 
 export const voicePresetName = (preset: VoiceRouteSettings["preset"]) =>
   ({
-    systemDictation: "macOS 原生转写",
-    appTranscription: "AhaType 转写",
+    systemDictation: platform.localWhisper
+      ? "Consumer Voice"
+      : "macOS 原生转写",
+    appTranscription: platform.localWhisper ? "本地转写 · F18" : "AhaType 转写",
     fnGlobe: "Fn/Globe",
     custom: "自定义快捷键",
   })[preset];
@@ -47,8 +50,11 @@ export function VoicePresetEditor({
   return (
     <>
       <div className="voice-options" role="radiogroup" aria-label="语音预设">
-        {(["systemDictation", "appTranscription", "custom"] as const).map(
-          (preset) => (
+        {(["systemDictation", "appTranscription", "custom"] as const)
+          .filter(
+            (preset) => !platform.localWhisper || preset !== "systemDictation",
+          )
+          .map((preset) => (
             <label key={preset}>
               <input
                 type="radio"
@@ -60,19 +66,21 @@ export function VoicePresetEditor({
               />
               {voicePresetName(preset)}
             </label>
-          ),
-        )}
+          ))}
       </div>
       {settings.preset === "systemDictation" && (
         <p className="field-hint">
-          键盘发送 Consumer Voice，由 macOS
-          系统听写处理。请先在系统设置中开启听写。
+          {platform.localWhisper
+            ? platform.consumerHint
+            : "键盘发送 Consumer Voice，由 macOS 系统听写处理。请先在系统设置中开启听写。"}
         </p>
       )}
       {settings.preset === "appTranscription" && (
         <>
           <p className="field-hint">
-            F18 触发 Studio 本地转写，短按开始或结束，长按说话、松开结束。
+            {platform.localWhisper
+              ? "写入后，在语音输入中选择这台键盘和录音方式。此处阈值仅用于短按与长按组合模式。"
+              : "F18 触发 Studio 本地转写，短按开始或结束，长按说话、松开结束。"}
           </p>
           <label className="field-label">
             长按阈值（毫秒）
@@ -159,20 +167,22 @@ export function VoicePresetEditor({
       )}
       {custom && (
         <>
-          <label className="field-label">
-            快捷键方式
-            <select
-              aria-label="快捷键方式"
-              value={settings.preset === "fnGlobe" ? "fnGlobe" : "custom"}
-              onChange={(e) =>
-                select(e.target.value as VoiceRouteSettings["preset"])
-              }
-            >
-              <option value="custom">普通快捷键或宏</option>
-              <option value="fnGlobe">Fn/Globe</option>
-            </select>
-          </label>
-          {settings.preset === "fnGlobe" ? (
+          {!platform.localWhisper && (
+            <label className="field-label">
+              快捷键方式
+              <select
+                aria-label="快捷键方式"
+                value={settings.preset === "fnGlobe" ? "fnGlobe" : "custom"}
+                onChange={(e) =>
+                  select(e.target.value as VoiceRouteSettings["preset"])
+                }
+              >
+                <option value="custom">普通快捷键或宏</option>
+                <option value="fnGlobe">Fn/Globe</option>
+              </select>
+            </label>
+          )}
+          {!platform.localWhisper && settings.preset === "fnGlobe" ? (
             <>
               <p className="field-hint">
                 键盘发送 F19，后台仅将关联键盘转换为
@@ -203,7 +213,9 @@ export function VoicePresetEditor({
                 onChange={(next) => onChange(settings, next)}
               />
               <p className="field-hint">
-                自定义 F18/F19 原样发送，不启动 Studio 转写或 Fn/Globe 转换。
+                {platform.localWhisper
+                  ? "要使用按键录音，请选择本地转写预设。"
+                  : "自定义 F18/F19 原样发送，不启动 Studio 转写或 Fn/Globe 转换。"}
               </p>
             </>
           )}
