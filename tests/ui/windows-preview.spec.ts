@@ -78,6 +78,12 @@ test("Windows prepares Whisper explicitly and reuses the voice controls", async 
   await page.evaluate(() =>
     (window as any).studioTest.updateVoice({ speech: "granted" }),
   );
+  const autoInsert = panel.getByRole("checkbox", {
+    name: "按键录音结束后输入到当前文本框",
+  });
+  await autoInsert.uncheck();
+  await autoInsert.check();
+  await expect(panel).toContainText("仅实体 Voice 键录音会自动粘贴");
   await start.click();
   await page.evaluate(() =>
     (window as any).studioTest.updateVoice({
@@ -100,6 +106,6 @@ test("Windows prepares Whisper explicitly and reuses the voice controls", async 
     { action: "start", sessionId: null },
     { action: "stop", sessionId: "test-1" },
     { action: "copy", sessionId: "test-1" },
-    expect.objectContaining({ autoInsert: false, onDeviceOnly: true }),
+    expect.objectContaining({ autoInsert: true, onDeviceOnly: true }),
   ]);
 });

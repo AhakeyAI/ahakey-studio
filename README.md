@@ -35,11 +35,11 @@ Windows 预览版保留设备读写、灯效、屏幕、开发工具接入和屏
 ### Windows 本地语音
 
 1. 使用带 Windows 语音模块的 Runtime。Studio 会在启动内置 Runtime 时开启 `--input-monitor`。独立运行时需要自行传入这个选项。
-2. 打开“语音输入”，点击“下载并准备模型”。首次下载约 60 MB 的 [Whisper Base Q5 多语言模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin)。离线安装可将该文件放入 `%LOCALAPPDATA%\AhaKey\runtime\models\` 后刷新状态。Runtime 会校验文件。
+2. 打开“语音输入”。内置模型的安装包会自动加载模型。精简包可点击“下载并准备模型”，首次下载约 60 MB 的 [Whisper Base Q5 多语言模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin)。离线安装可将该文件放入 `%LOCALAPPDATA%\AhaKey\runtime\models\` 后刷新状态。Runtime 会校验文件。
 3. 在 Windows 设置中允许桌面应用访问麦克风。选择识别语言并保存后，可用“开始试录”和“结束录音”检查默认麦克风，无需连接键盘。
 4. 在当前模式选择 Voice 键，将“本地转写 · F18”写入键盘。在“语音输入”选择对应输入设备和关联键盘，选择“按住录音，松开结束”，启用 Voice 键并保存。需要在其他模式使用时也要配置该模式的 Voice 键。
 
-单次录音最长 120 秒，结束后在本机识别并显示文字，可手动复制。只有在启用 AhaType 且该模式的本次手势配置了整理时才会上传转写文字。Windows 版暂不自动粘贴到其他应用。
+单次录音最长 120 秒，结束后在本机识别并显示文字，可手动复制。只有在启用 AhaType 且该模式的本次手势配置了整理时才会上传转写文字。勾选“按键录音结束后输入到当前文本框”并保存后，实体 Voice 键会将最终文字输入录音开始时的编辑框。试录、密码框、输入位置变化或无法核对目标时均不自动粘贴。
 
 ## 当前实现
 

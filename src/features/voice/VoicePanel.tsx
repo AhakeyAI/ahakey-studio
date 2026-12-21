@@ -72,7 +72,9 @@ const outputs: Record<string, string> = {
   permissionRequired: "自动输入需要辅助功能权限",
   secureField: "密码输入框不自动填入，请手动处理",
   copyFailed: "复制失败",
-  insertFailed: "无法发送粘贴",
+  insertFailed: platform.localWhisper
+    ? "自动粘贴失败，请复制结果。"
+    : "无法发送粘贴",
 };
 
 export function VoicePanel({ runtime }: { runtime: ClientView }) {
@@ -463,17 +465,23 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
             <p className="field-hint">
               关闭后，Apple Speech 可能联网处理音频。
             </p>
-            <label className="voice-check">
-              <input
-                type="checkbox"
-                checked={draft.autoInsert}
-                onChange={(e) =>
-                  setDraft({ ...draft, autoInsert: e.target.checked })
-                }
-              />
-              按键录音结束后输入到当前文本框
-            </label>
           </>
+        )}
+        <label className="voice-check">
+          <input
+            type="checkbox"
+            checked={draft.autoInsert}
+            onChange={(e) =>
+              setDraft({ ...draft, autoInsert: e.target.checked })
+            }
+          />
+          按键录音结束后输入到当前文本框
+        </label>
+        {platform.localWhisper && draft.autoInsert && (
+          <p className="field-hint">
+            仅实体 Voice
+            键录音会自动粘贴。请保持原输入框的焦点，密码框或无法确认的输入位置会跳过粘贴，可在此复制结果。
+          </p>
         )}
         <label className="voice-check">
           <input
@@ -491,9 +499,7 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
           onClick={() =>
             run(
               "voice.configure",
-              platform.localWhisper
-                ? { ...draft, autoInsert: false, onDeviceOnly: true }
-                : draft,
+              platform.localWhisper ? { ...draft, onDeviceOnly: true } : draft,
             )
           }
         >
