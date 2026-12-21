@@ -181,7 +181,7 @@ async fn main() {
         );
     }
     let oled_before = client
-        .oled(restored.generation, "mock-x1".into())
+        .oled(restored.generation, "mock-x1".into(), None)
         .await
         .unwrap();
     assert_eq!(oled_before["entries"].as_array().unwrap().len(), 19);
@@ -220,7 +220,7 @@ async fn main() {
     assert_eq!(result.status, "completed");
     assert_eq!(result.effect, "complete");
     let oled_after = client
-        .oled(restored.generation, "mock-x1".into())
+        .oled(restored.generation, "mock-x1".into(), None)
         .await
         .unwrap();
     let entries = oled_after["entries"].as_array().unwrap();
@@ -304,7 +304,7 @@ async fn main() {
     );
     assert_eq!(
         client
-            .oled(restored.generation, "mock-x1".into())
+            .oled(restored.generation, "mock-x1".into(), None)
             .await
             .unwrap(),
         oled_after,

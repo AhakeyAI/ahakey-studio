@@ -49,6 +49,7 @@
     "allow-runtime-hook-config",
     "allow-tool-integration",
     "allow-runtime-read-component",
+    "allow-runtime-cancel-read",
     "clipboard-manager:allow-clear",
     "clipboard-manager:allow-write-text"
   ]

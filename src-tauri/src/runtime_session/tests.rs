@@ -478,7 +478,7 @@ async fn lever_reads_route_through_native_session_and_preserve_physical_position
     let worker = tokio::spawn(driver.run());
     let ready = until(&client, |view| view.status == "connected").await;
     let result = client
-        .lever(ready.generation, "x1-test".into())
+        .lever(ready.generation, "x1-test".into(), None)
         .await
         .unwrap();
     assert_eq!(result["leverPosition"], 1);

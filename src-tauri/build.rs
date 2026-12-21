@@ -21,6 +21,7 @@ fn main() {
             "tool_integration",
             "runtime_read_configuration",
             "runtime_read_component",
+            "runtime_cancel_read",
             "runtime_lever",
             "runtime_edit_lever",
             "runtime_keymap",

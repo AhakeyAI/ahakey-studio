@@ -199,10 +199,23 @@ async fn runtime_edit_lever(
 #[tauri::command]
 async fn runtime_lever(
     generation: u64,
+    read_id: Option<String>,
     device_id: String,
     bridge: State<'_, RuntimeBridge>,
 ) -> Result<Value, ClientError> {
-    bridge.client.lever(generation, device_id).await
+    bridge.client.lever(generation, device_id, read_id).await
+}
+#[tauri::command]
+async fn runtime_cancel_read(
+    generation: u64,
+    device_id: String,
+    request_id: String,
+    bridge: State<'_, RuntimeBridge>,
+) -> Result<Value, ClientError> {
+    bridge
+        .client
+        .cancel_read(generation, device_id, request_id)
+        .await
 }
 #[tauri::command]
 async fn runtime_read_component(
@@ -302,10 +315,11 @@ async fn runtime_prepare_resource(
 #[tauri::command]
 async fn runtime_oled(
     generation: u64,
+    read_id: Option<String>,
     device_id: String,
     bridge: State<'_, RuntimeBridge>,
 ) -> Result<Value, ClientError> {
-    bridge.client.oled(generation, device_id).await
+    bridge.client.oled(generation, device_id, read_id).await
 }
 #[tauri::command]
 async fn runtime_edit_oled(
@@ -511,6 +525,7 @@ pub fn run() {
             tool_integration,
             runtime_read_configuration,
             runtime_read_component,
+            runtime_cancel_read,
             runtime_lever,
             runtime_edit_lever,
             runtime_keymap,

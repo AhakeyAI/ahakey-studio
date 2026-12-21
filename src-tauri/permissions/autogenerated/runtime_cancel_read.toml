@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-runtime-cancel-read"
+description = "Enables the runtime_cancel_read command without any pre-configured scope."
+commands.allow = ["runtime_cancel_read"]
+
+[[permission]]
+identifier = "deny-runtime-cancel-read"
+description = "Denies the runtime_cancel_read command without any pre-configured scope."
+commands.deny = ["runtime_cancel_read"]

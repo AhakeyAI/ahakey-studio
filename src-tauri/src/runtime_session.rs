@@ -261,6 +261,20 @@ impl RuntimeSession {
         )
         .await
     }
+    pub async fn cancel_read(
+        &self,
+        generation: u64,
+        device_id: String,
+        request_id: String,
+    ) -> Result<Value, ClientError> {
+        self.request(
+            generation,
+            "configuration.cancelRead",
+            json!({"deviceId":device_id,"requestId":request_id}),
+            false,
+        )
+        .await
+    }
     pub async fn read_component(
         &self,
         generation: u64,
@@ -371,18 +385,36 @@ impl RuntimeSession {
     pub async fn edit_lever(&self, generation: u64, request: Value) -> Result<Value, ClientError> {
         self.request(generation, "lever.edit", request, true).await
     }
-    pub async fn lever(&self, generation: u64, device_id: String) -> Result<Value, ClientError> {
-        self.request(
-            generation,
-            "lever.get",
-            json!({"deviceId":device_id}),
-            false,
-        )
-        .await
-    }
-    pub async fn oled(&self, generation: u64, device_id: String) -> Result<Value, ClientError> {
-        self.request(generation, "oled.get", json!({"deviceId":device_id}), false)
+    pub async fn lever(
+        &self,
+        generation: u64,
+        device_id: String,
+        read_id: Option<String>,
+    ) -> Result<Value, ClientError> {
+        self.observe_device(generation, "lever.get", device_id, read_id)
             .await
+    }
+    pub async fn oled(
+        &self,
+        generation: u64,
+        device_id: String,
+        read_id: Option<String>,
+    ) -> Result<Value, ClientError> {
+        self.observe_device(generation, "oled.get", device_id, read_id)
+            .await
+    }
+    async fn observe_device(
+        &self,
+        generation: u64,
+        method: &'static str,
+        device_id: String,
+        read_id: Option<String>,
+    ) -> Result<Value, ClientError> {
+        let mut params = json!({"deviceId":device_id});
+        if let Some(id) = read_id {
+            params["readId"] = json!(id);
+        }
+        self.request(generation, method, params, false).await
     }
     pub async fn edit_oled(&self, generation: u64, request: Value) -> Result<Value, ClientError> {
         self.request(generation, "oled.edit", request, true).await
