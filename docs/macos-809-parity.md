@@ -1,6 +1,14 @@
 # AhaKey Studio 与原生 macOS Build 809 的功能对照
 
-对照本机 AhaKey Studio 0.2.4（809）和 [desktop PR #205](https://github.com/AhakeyAI/desktop/pull/205) 的 [d19cee1](https://github.com/AhakeyAI/desktop/tree/d19cee1634fafbdd583488c9789e708032161d65/ahakeyconfig-mac)。本次 Tauri 版本为 0.2.0。蓝牙、按键监听、语音和工具审批通过 Rust Runtime。灵动岛、USB 升级窗口和工具适配器由随包原生代码提供。
+对照本机 AhaKey Studio 0.2.4（809）和 [desktop PR #205](https://github.com/AhakeyAI/desktop/pull/205) 的 [d19cee1](https://github.com/AhakeyAI/desktop/tree/d19cee1634fafbdd583488c9789e708032161d65/ahakeyconfig-mac)。本次 Tauri 版本为 0.2.1。蓝牙、按键监听、语音和工具审批通过 Rust Runtime。灵动岛、USB 升级窗口和工具适配器由随包原生代码提供。
+
+## 0.2.1 的连接和读取改进
+
+- macOS 移除键盘配对后，Runtime 会暂停该设备的自动重连，重启后仍保留。重新配对后，在设备信息中点击「连接设备」。手动连接成功后恢复自动重连。
+- 同时连接多台同名键盘时，只有能明确关联到系统配对记录的设备才会自动连接。若无法区分，可以逐台连接。
+- 编辑时可以点击「取消读取」。切换按键、模式或设备时，Studio 也会取消上一次读取。已发出的命令会先等到响应或超时，再让下一项操作使用键盘。取消读取不会中止写入。
+
+自动化测试覆盖配对失效、同名设备、重启恢复、迟到响应和切换按键后保存。另已完成 macOS 只读扫描。实体键盘的忽略设备、重新配对和多键盘同时连接仍需实测。
 
 ## 使用入口与验证范围
 
@@ -32,7 +40,7 @@
 2. 固件升级目前使用内置与本地文件。在线签名固件目录、硬件自动选包和刷写后自动核对版本尚未接入。切勿把内置版本号当作该键盘的最新推荐版本。
 3. 单任务事件与四槽多任务显示已接入。多任务模式需当前连接的协议标识、亮度和 19 个资源位置均通过核对。尚需实测物理屏幕显示、前台任务高亮、固件断电保持和不同硬件修订的差异。
 4. 真实 AhaType 账户、付款、真人录音回填、工具安装后的真实会话及实体键审批仍需本次构建验收。当前未执行真实付款、安装第三方 Hook 或写入用户键盘。
-5. 本地构建取相邻 Runtime。Studio 0.2.0 发布包固定使用 [Runtime v0.2.0](https://github.com/AhakeyAI/ahakey-runtime-rust/commit/4edde7d79681d0ecc13eae4294f031305abb94f6)。独立旧 Runtime 在运行时，Studio 只显示其声明支持的能力。
+5. 本地构建取相邻 Runtime。Studio 0.2.1 发布包固定使用 [Runtime v0.2.1](https://github.com/AhakeyAI/ahakey-runtime-rust/commit/7bc6746c58e2c2c03900d96b36d7fdff448bd167)。独立旧 Runtime 在运行时，Studio 只显示其声明支持的能力。
 
 ## 可重复验证
 
