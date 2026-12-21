@@ -196,7 +196,6 @@ pub(crate) async fn download_release(
             }
         }
     }
-    #[cfg(target_os = "macos")]
     {
         // Keep Gatekeeper's normal first-open checks for a downloaded disk image.
         let time = std::time::SystemTime::now()

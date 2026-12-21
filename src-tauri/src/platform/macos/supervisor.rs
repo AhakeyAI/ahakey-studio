@@ -1,4 +1,6 @@
 //! Session-scoped Runtime owner. launchd starts this supervisor once; it owns the retry budget.
+pub use crate::service_status::Status;
+use crate::service_status::now_ms;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -6,7 +8,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Stdio,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::{
     process::{Child, Command},
@@ -23,31 +25,7 @@ pub struct Config {
     #[serde(default)]
     pub input_monitor: bool,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Status {
-    #[serde(default)]
-    pub boot_id: String,
-    pub phase: String,
-    pub restarts: u32,
-    pub child_pid: Option<u32>,
-    pub updated_at_ms: u64,
-    pub message: String,
-}
-impl Status {
-    pub fn new(phase: &str, restarts: u32, pid: Option<u32>, message: &str) -> Self {
-        Self {
-            boot_id: boot_id(),
-            phase: phase.into(),
-            restarts,
-            child_pid: pid,
-            updated_at_ms: now_ms(),
-            message: message.into(),
-        }
-    }
-}
 pub fn boot_id() -> String {
-    #[cfg(target_os = "macos")]
     {
         let mut value: libc::timeval = unsafe { std::mem::zeroed() };
         let mut length = std::mem::size_of::<libc::timeval>();
@@ -66,23 +44,10 @@ pub fn boot_id() -> String {
     }
     "unknown".into()
 }
-#[cfg(not(unix))]
-pub async fn run(_config_path: PathBuf) -> io::Result<()> {
-    Err(io::Error::other(
-        "background supervision is currently available on macOS",
-    ))
-}
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
 pub fn private_directory(path: &Path) -> io::Result<()> {
     if !path.exists() {
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
-        #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
             builder.mode(0o700);
@@ -93,7 +58,6 @@ pub fn private_directory(path: &Path) -> io::Result<()> {
     if !meta.is_dir() {
         return Err(io::Error::other("service directory must not be a symlink"));
     }
-    #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         if meta.permissions().mode() & 0o077 != 0 || meta.uid() != unsafe { libc::geteuid() } {
@@ -107,7 +71,6 @@ pub fn private_directory(path: &Path) -> io::Result<()> {
 pub fn private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
@@ -134,7 +97,6 @@ pub fn load_config(path: &Path) -> io::Result<Config> {
     if !meta.is_file() || meta.len() > 16384 {
         return Err(io::Error::other("invalid service configuration"));
     }
-    #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         if meta.permissions().mode() & 0o077 != 0 || meta.uid() != unsafe { libc::geteuid() } {
@@ -178,7 +140,6 @@ fn publish(directory: &Path, status: &Status) -> io::Result<()> {
     atomic_json(&directory.join("status.json"), status)
 }
 
-#[cfg(unix)]
 async fn terminate(child: &mut Child) -> io::Result<()> {
     if let Some(pid) = child.id() {
         // This PID comes from our still-owned, unreaped Child, never from a persisted status file.
@@ -198,20 +159,11 @@ async fn terminate(child: &mut Child) -> io::Result<()> {
     }
     Ok(())
 }
-#[cfg(not(unix))]
-async fn terminate(child: &mut Child) -> io::Result<()> {
-    child.kill().await?;
-    child.wait().await?;
-    Ok(())
-}
-
-#[cfg(unix)]
 pub async fn run(config_path: PathBuf) -> io::Result<()> {
     let config = load_config(&config_path)?;
     let directory = config_path.parent().unwrap();
     let lock = private_file(&directory.join("supervisor.lock"))?;
     lock.try_lock_exclusive()?;
-    #[cfg(unix)]
     let mut signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut restarts = 0;
     loop {

@@ -1,6 +1,13 @@
 //! Isolated lifecycle test controller; refuses production paths and always starts Mock Runtime.
+#[cfg(target_os = "macos")]
 use ahakey_studio_lib::service::ManagedService;
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    panic!("Use the Windows service test on Windows");
+}
+#[cfg(target_os = "macos")]
 #[tokio::main]
 async fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();

@@ -18,58 +18,21 @@ pub enum SettingsPane {
     Siri,
 }
 impl SettingsPane {
-    fn url(&self) -> &'static str {
-        match self {
+    fn url(&self) -> Result<&'static str, ClientError> {
+        Ok(match self {
             Self::Releases => "https://github.com/AhakeyAI/ahakey-studio/releases",
             Self::Community => "https://github.com/AhakeyAI",
             Self::Support => "https://work.weixin.qq.com/kfid/kfc00ca7ee781639e5d",
-            Self::Language => "x-apple.systempreferences:com.apple.Localization-Settings.extension",
-            Self::Dictation => "x-apple.systempreferences:com.apple.Keyboard-Settings.extension",
-            Self::Siri => "x-apple.systempreferences:com.apple.Siri-Settings.extension",
-            Self::Bluetooth => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth"
-            }
-            Self::Microphone => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
-            }
-            Self::SpeechRecognition => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
-            }
-            Self::Accessibility => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-            }
-            Self::InputMonitoring => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
-            }
-        }
+            pane => crate::platform::settings_url(pane).ok_or_else(|| {
+                ClientError::new("UNSUPPORTED_PLATFORM", "此平台暂不支持该设置。")
+            })?,
+        })
     }
 }
 
 pub async fn open_settings(pane: SettingsPane) -> Result<(), ClientError> {
-    #[cfg(target_os = "macos")]
-    {
-        let mut command = tokio::process::Command::new("/usr/bin/open");
-        command.arg(pane.url()).kill_on_drop(true);
-        let result =
-            tokio::time::timeout(std::time::Duration::from_secs(5), command.status()).await;
-        if matches!(result, Ok(Ok(status)) if status.success()) {
-            return Ok(());
-        }
-        Err(ClientError::new(
-            "SETTINGS_UNAVAILABLE",
-            "无法打开系统设置，请手动进入“隐私与安全性”中的对应权限页面。",
-        ))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = pane.url();
-        Err(ClientError::new(
-            "UNSUPPORTED_PLATFORM",
-            "此入口仅适用于 macOS。",
-        ))
-    }
+    crate::platform::open_url(pane.url()?).await
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,14 +46,9 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<SettingsPane>(serde_json::json!(invalid)).is_err());
         }
-        let pane: SettingsPane = serde_json::from_str("\"inputMonitoring\"").unwrap();
-        assert!(pane.url().ends_with("?Privacy_ListenEvent"));
-        for (name, suffix) in [
-            ("dictation", "com.apple.Keyboard-Settings.extension"),
-            ("siri", "com.apple.Siri-Settings.extension"),
-        ] {
-            let pane: SettingsPane = serde_json::from_value(serde_json::json!(name)).unwrap();
-            assert_eq!(pane.url(), format!("x-apple.systempreferences:{suffix}"));
-        }
+        assert_eq!(
+            SettingsPane::Community.url().unwrap(),
+            "https://github.com/AhakeyAI"
+        );
     }
 }

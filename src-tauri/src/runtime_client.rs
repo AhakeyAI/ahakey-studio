@@ -182,20 +182,7 @@ pub(super) fn default_discovery_path() -> Result<PathBuf, ClientError> {
             ))
         };
     }
-    #[cfg(target_os = "macos")]
-    let path = std::env::var_os("HOME").map(|home| {
-        PathBuf::from(home).join("Library/Application Support/AhaKey/runtime/discovery.json")
-    });
-    #[cfg(target_os = "windows")]
-    let path = std::env::var_os("LOCALAPPDATA")
-        .map(|home| PathBuf::from(home).join("AhaKey/runtime/discovery.json"));
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let path = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(|dir| PathBuf::from(dir).join("ahakey/discovery.json"))
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|home| PathBuf::from(home).join(".local/state/ahakey/discovery.json"))
-        });
+    let path = crate::platform::discovery_path();
     path.ok_or(ClientError::new(
         "HOME_UNAVAILABLE",
         "无法定位当前用户的 Runtime 配置目录。",

@@ -1,5 +1,8 @@
 //! User-scoped developer tool hooks. Preserve unrelated configuration and exact ownership.
-use crate::runtime_client::ClientError;
+use crate::{
+    platform::{executable, quote},
+    runtime_client::ClientError,
+};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -127,7 +130,7 @@ fn parse(bytes: Option<&[u8]>) -> Result<Value, ClientError> {
     }
     Ok(value)
 }
-fn atomic(path: &Path, bytes: &[u8], executable: bool) -> Result<(), ClientError> {
+fn atomic(path: &Path, bytes: &[u8], _executable: bool) -> Result<(), ClientError> {
     use std::io::Write;
     fs::create_dir_all(path.parent().unwrap()).map_err(|_| error("无法创建接入目录。"))?;
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())
@@ -136,7 +139,7 @@ fn atomic(path: &Path, bytes: &[u8], executable: bool) -> Result<(), ClientError
     {
         use std::os::unix::fs::PermissionsExt;
         temp.as_file()
-            .set_permissions(fs::Permissions::from_mode(if executable {
+            .set_permissions(fs::Permissions::from_mode(if _executable {
                 0o700
             } else {
                 0o600
@@ -150,9 +153,7 @@ fn atomic(path: &Path, bytes: &[u8], executable: bool) -> Result<(), ClientError
         .map_err(|_| error("无法替换接入配置。"))?;
     Ok(())
 }
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
-}
+
 impl Integration {
     fn toml(bytes: Option<&[u8]>) -> Result<toml_edit::DocumentMut, ClientError> {
         std::str::from_utf8(bytes.unwrap_or_default())
@@ -243,7 +244,7 @@ impl Integration {
         self.directory.join("installed.json")
     }
     fn binary(&self) -> PathBuf {
-        self.directory.join("ahakey-hook")
+        self.directory.join(executable("ahakey-hook"))
     }
     fn definition(&self) -> Value {
         let mut hooks = serde_json::Map::new();

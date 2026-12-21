@@ -1,6 +1,11 @@
+#[cfg(target_os = "macos")]
+#[path = "../service_status.rs"]
+mod service_status;
+#[cfg(target_os = "macos")]
 #[allow(dead_code)] // Shared helpers are used by the Studio service controller.
-#[path = "../supervisor.rs"]
+#[path = "../platform/macos/supervisor.rs"]
 mod supervisor;
+#[cfg(target_os = "macos")]
 #[tokio::main]
 async fn main() {
     let mut args = std::env::args_os().skip(1);
@@ -18,4 +23,10 @@ async fn main() {
         eprintln!("Runtime supervisor: {error}");
         std::process::exit(1);
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("The launchd supervisor is only available on macOS.");
+    std::process::exit(1);
 }

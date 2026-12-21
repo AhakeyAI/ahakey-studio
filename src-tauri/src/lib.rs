@@ -1,19 +1,16 @@
 pub mod integrations;
-#[cfg(target_os = "macos")]
-mod island;
-mod release;
+mod platform;
 pub mod resource_transfer;
 pub mod runtime_client;
 pub mod runtime_session;
 pub mod service;
-#[cfg(target_os = "macos")]
-mod status_hooks;
-pub mod supervisor;
+mod service_status;
 pub mod system;
-#[cfg(target_os = "macos")]
-mod terminal;
 #[cfg(desktop)]
 mod tray;
+use platform::executable;
+#[cfg(target_os = "macos")]
+pub use platform::supervisor;
 
 use runtime_client::{ClientError, Inspection};
 use runtime_session::{ClientView, KeymapRequest, OledRequest, RuntimeSession};
@@ -88,17 +85,19 @@ async fn runtime_hook_config(tool: String, app: tauri::AppHandle) -> Result<Valu
     }
     let binary = std::env::var_os("AHAKEY_RUNTIME_BINARY")
         .map(std::path::PathBuf::from)
-        .map(|p| p.with_file_name("ahakey-hook"))
+        .map(|p| p.with_file_name(executable("ahakey-hook")))
         .unwrap_or(
             app.path()
                 .resource_dir()
                 .map_err(|_| ClientError::new("HOOK_UNAVAILABLE", "无法定位 Hook 组件。"))?
-                .join("bin/ahakey-hook"),
+                .join("bin")
+                .join(executable("ahakey-hook")),
         );
     let path = runtime_client::default_discovery_path()?;
+    let mut command = platform::background_command(&binary);
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        tokio::process::Command::new(binary)
+        command
             .args(["--config", "--tool", &tool, "--discovery"])
             .arg(path)
             .kill_on_drop(true)
@@ -125,17 +124,8 @@ async fn tool_integration(
         .home_dir()
         .map_err(|_| ClientError::new("TOOL_INTEGRATION_ERROR", "无法定位用户目录。"))?;
     #[cfg(target_os = "macos")]
-    if matches!(
-        tool.as_str(),
-        "copilot" | "antigravity" | "openCode" | "cline" | "pi" | "openClaw" | "deepSeekHarness"
-    ) {
-        let entry = std::env::current_exe()
-            .map_err(|_| ClientError::new("TOOL_INTEGRATION_ERROR", "无法定位应用程序。"))?;
-        return tauri::async_runtime::spawn_blocking(move || {
-            status_hooks::manage(&tool, action, &user_home, &entry)
-        })
-        .await
-        .map_err(|_| ClientError::new("TOOL_INTEGRATION_ERROR", "请刷新工具连接状态。"))?;
+    if platform::status_hooks::supports(&tool) {
+        return platform::status_hooks::configure(tool, action, user_home).await;
     }
     let tool: integrations::Tool = serde_json::from_value(Value::String(tool))
         .map_err(|_| ClientError::new("INVALID_PARAMS", "未知工具。"))?;
@@ -161,7 +151,8 @@ async fn tool_integration(
             .path()
             .resource_dir()
             .map_err(|_| ClientError::new("TOOL_INTEGRATION_ERROR", "无法定位随包组件。"))?
-            .join("bin/ahakey-hook"),
+            .join("bin")
+            .join(executable("ahakey-hook")),
         discovery: runtime_client::default_discovery_path()?,
     };
     tauri::async_runtime::spawn_blocking(move || integration.run(action))
@@ -376,7 +367,7 @@ async fn runtime_control_operation(
 #[tauri::command]
 async fn runtime_service_status(
     bridge: State<'_, RuntimeBridge>,
-) -> Result<supervisor::Status, ClientError> {
+) -> Result<service::Status, ClientError> {
     let status = bridge.service.status().await?;
     if !matches!(
         status.phase.as_str(),
@@ -390,7 +381,7 @@ async fn runtime_service_status(
 #[tauri::command]
 async fn runtime_service_start(
     bridge: State<'_, RuntimeBridge>,
-) -> Result<supervisor::Status, ClientError> {
+) -> Result<service::Status, ClientError> {
     let result = bridge.service.start(true).await;
     *bridge.service_error.lock().unwrap() = result.as_ref().err().cloned();
     result
@@ -398,7 +389,7 @@ async fn runtime_service_start(
 #[tauri::command]
 async fn runtime_service_stop(
     bridge: State<'_, RuntimeBridge>,
-) -> Result<supervisor::Status, ClientError> {
+) -> Result<service::Status, ClientError> {
     let result = bridge.service.stop().await;
     *bridge.service_error.lock().unwrap() = result.as_ref().err().cloned();
     result
@@ -423,33 +414,12 @@ async fn system_open_settings(pane: system::SettingsPane) -> Result<(), ClientEr
     system::open_settings(pane).await
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    fn studio_firmware_open();
-    fn studio_firmware_busy() -> bool;
-}
-#[cfg(target_os = "macos")]
-#[tauri::command]
-fn firmware_open() {
-    unsafe { studio_firmware_open() }
-}
-
 pub fn run() {
     #[cfg(target_os = "macos")]
-    if std::env::args().nth(1).as_deref() == Some("hook") {
-        if let Some(event) = std::env::args().nth(2) {
-            let _ = status_hooks::forward(&event);
-            match event.as_str() {
-                "AntigravityStop" => println!("{}", serde_json::json!({"decision":"stop"})),
-                "AntigravityPreInvocation" => println!("{{}}"),
-                _ => {}
-            }
-        }
+    if platform::handle_hook_command() {
         return;
     }
     tauri::Builder::default()
-        .manage(release::Downloads::default())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             #[cfg(desktop)]
@@ -460,22 +430,15 @@ pub fn run() {
             let resources = app.path().resource_dir()?.join("bin");
             let runtime = std::env::var_os("AHAKEY_RUNTIME_BINARY")
                 .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| resources.join("ahakey-runtime-rust"));
-            let supervisor = resources.join("ahakey-runtime-supervisor");
-            let directory = std::env::var_os("AHAKEY_STUDIO_SERVICE_DIR")
-                .map(std::path::PathBuf::from)
-                .unwrap_or(app.path().app_local_data_dir()?.join("runtime-session"));
-            let service = service::ManagedService::new(
-                directory,
+                .unwrap_or_else(|| resources.join(executable("ahakey-runtime-rust")));
+            let service = service::ManagedService::for_app(
+                app.handle(),
                 path,
                 runtime,
-                supervisor,
                 std::env::var("AHAKEY_RUNTIME_MOCK").as_deref() == Ok("1"),
-            );
+            )?;
             #[cfg(target_os = "macos")]
-            island::install(app.handle(), &client);
-            #[cfg(target_os = "macos")]
-            terminal::install(app.handle(), &client);
+            platform::install(app.handle(), &client);
             app.manage(RuntimeBridge {
                 client,
                 service,
@@ -506,14 +469,17 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "macos")]
-            island::island_control,
+            platform::island::island_control,
             #[cfg(target_os = "macos")]
-            terminal::terminal_control,
+            platform::terminal::terminal_control,
             #[cfg(target_os = "macos")]
-            firmware_open,
-            release::check_release,
-            release::download_release,
-            release::open_release,
+            platform::firmware_open,
+            #[cfg(target_os = "macos")]
+            platform::release::check_release,
+            #[cfg(target_os = "macos")]
+            platform::release::download_release,
+            #[cfg(target_os = "macos")]
+            platform::release::open_release,
             runtime_snapshot,
             runtime_watch,
             runtime_unwatch,
@@ -551,14 +517,9 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("failed to build AhaKey Studio")
-        .run(|app, event| {
+        .run(|_app, event| {
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::ExitRequested { api, .. } = &event
-                && unsafe { studio_firmware_busy() }
-            {
-                api.prevent_exit();
-                return;
-            }
+            platform::on_event(_app, &event);
             #[cfg(desktop)]
             if let tauri::RunEvent::ExitRequested {
                 code: None, api, ..
@@ -566,12 +527,6 @@ pub fn run() {
             {
                 // Closing the last window keeps the tray alive. Explicit quit uses exit(0).
                 api.prevent_exit();
-            }
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = event
-                && let Err(error) = tray::show_main(app)
-            {
-                eprintln!("Cannot reopen AhaKey Studio: {error}");
             }
         });
 }

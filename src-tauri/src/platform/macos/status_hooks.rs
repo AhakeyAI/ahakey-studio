@@ -37,12 +37,26 @@ fn take_result<T: serde::de::DeserializeOwned>(raw: *mut c_char) -> Result<T, Cl
         decoded.map_err(|_| fail())
     }
 }
-pub(crate) fn manage(
-    tool: &str,
+pub(crate) fn supports(tool: &str) -> bool {
+    matches!(
+        tool,
+        "copilot" | "antigravity" | "openCode" | "cline" | "pi" | "openClaw" | "deepSeekHarness"
+    )
+}
+
+pub(crate) async fn configure(
+    tool: String,
     action: Action,
-    home: &Path,
-    entry: &Path,
+    user_home: std::path::PathBuf,
 ) -> Result<Status, ClientError> {
+    let entry = std::env::current_exe()
+        .map_err(|_| ClientError::new("TOOL_INTEGRATION_ERROR", "无法定位应用程序。"))?;
+    tauri::async_runtime::spawn_blocking(move || manage(&tool, action, &user_home, &entry))
+        .await
+        .map_err(|_| ClientError::new("TOOL_INTEGRATION_ERROR", "请刷新工具连接状态。"))?
+}
+
+fn manage(tool: &str, action: Action, home: &Path, entry: &Path) -> Result<Status, ClientError> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK.lock().map_err(|_| fail())?;
     let tool = CString::new(tool).map_err(|_| fail())?;
