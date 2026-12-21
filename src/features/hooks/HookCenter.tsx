@@ -1,9 +1,10 @@
+import { platform } from "../../platform";
 import { useEffect, useRef, useState } from "react";
 import type { ClientView, Device, HookPreferences } from "../../runtime/types";
 import { hooksRequest, describeError } from "../../runtime/client";
 import { actionLabel } from "../keymap/ActionEditor";
 import { leverLabel, leverPositionLabel } from "../workspace/KeyboardCanvas";
-import { TerminalFocus } from "./TerminalFocus";
+import { TerminalFocus } from "../../platform/macos/TerminalFocus";
 import { TaskPresentation, hasControls } from "../settings/DeviceControls";
 import { HookDirectory, names } from "./ToolConnection";
 
@@ -33,7 +34,9 @@ export function HookCenter({
   const snapshot = runtime.inspection?.snapshot;
   const hooks = snapshot?.hooks;
   const prefs = hooks?.preferences;
-  const [input, setInput] = useState(prefs?.inputDeviceId ?? "");
+  const [input, setInput] = useState(
+    platform.inputMonitor ? (prefs?.inputDeviceId ?? "") : "",
+  );
   const [busy, setBusy] = useState(false);
   const [problem, error] = useState("");
   const [now, tick] = useState(Date.now);
@@ -170,24 +173,26 @@ export function HookCenter({
       })}
       <div className="approval-card">
         <div className="section-heading">
-          <h3>实体键与拨杆</h3>
+          <h3>{platform.inputMonitor ? "实体键与拨杆" : "屏幕审批与拨杆"}</h3>
           <span>{ready ? device?.name : "未连接"}</span>
         </div>
-        <label className="field-label">
-          按键监听设备
-          <select
-            value={input}
-            disabled={busy || !live}
-            onChange={(e) => setInput(e.target.value)}
-          >
-            <option value="">仅使用屏幕审批</option>
-            {inputs?.devices.map((d) => (
-              <option key={d.inputDeviceId} value={d.inputDeviceId}>
-                {d.name} · {d.inputDeviceId}
-              </option>
-            ))}
-          </select>
-        </label>
+        {platform.inputMonitor && (
+          <label className="field-label">
+            按键监听设备
+            <select
+              value={input}
+              disabled={busy || !live}
+              onChange={(e) => setInput(e.target.value)}
+            >
+              <option value="">仅使用屏幕审批</option>
+              {inputs?.devices.map((d) => (
+                <option key={d.inputDeviceId} value={d.inputDeviceId}>
+                  {d.name} · {d.inputDeviceId}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="voice-actions">
           <button
             className="primary-button"
@@ -232,40 +237,46 @@ export function HookCenter({
             </button>
           )}
         </div>
-        <p className="field-hint">
-          更换关联设备后需重新录入。录入时只按一个实体键，Voice
-          键和组合键不参与。
-        </p>
-        {(["approve", "reject"] as const).map((which) => (
-          <div className="binding-line" key={which}>
-            <span>{which === "approve" ? "批准键" : "拒绝键"}</span>
-            <strong>
-              {usage(
-                which === "approve" ? prefs.approveUsage : prefs.rejectUsage,
-              )}
-            </strong>
-            <button
-              className="secondary-button"
-              disabled={
-                !bound ||
-                !listening ||
-                busy ||
-                prefs.inputDeviceId !== input ||
-                !!pending.length ||
-                (selecting && hooks.learning !== which)
-              }
-              onClick={() =>
-                choose(null, hooks.learning === which ? null : which)
-              }
-            >
-              {hooks.learning === which
-                ? "正在等待按键，取消录入"
-                : which === "approve"
-                  ? "录入批准键"
-                  : "录入拒绝键"}
-            </button>
-          </div>
-        ))}
+        {platform.inputMonitor && (
+          <>
+            <p className="field-hint">
+              更换关联设备后需重新录入。录入时只按一个实体键，Voice
+              键和组合键不参与。
+            </p>
+            {(["approve", "reject"] as const).map((which) => (
+              <div className="binding-line" key={which}>
+                <span>{which === "approve" ? "批准键" : "拒绝键"}</span>
+                <strong>
+                  {usage(
+                    which === "approve"
+                      ? prefs.approveUsage
+                      : prefs.rejectUsage,
+                  )}
+                </strong>
+                <button
+                  className="secondary-button"
+                  disabled={
+                    !bound ||
+                    !listening ||
+                    busy ||
+                    prefs.inputDeviceId !== input ||
+                    !!pending.length ||
+                    (selecting && hooks.learning !== which)
+                  }
+                  onClick={() =>
+                    choose(null, hooks.learning === which ? null : which)
+                  }
+                >
+                  {hooks.learning === which
+                    ? "正在等待按键，取消录入"
+                    : which === "approve"
+                      ? "录入批准键"
+                      : "录入拒绝键"}
+                </button>
+              </div>
+            ))}
+          </>
+        )}
         <p>
           拨杆 · {leverPositionLabel(ready ? device?.leverPosition : null)} ·{" "}
           {leverLabel(
@@ -300,9 +311,10 @@ export function HookCenter({
           disabled={busy || selecting || !!pending.length}
         />
       )}
-      {runtime.inspection?.methods.includes("hooks.foreground") && (
-        <TerminalFocus />
-      )}
+      {platform.terminalFocus &&
+        runtime.inspection?.methods.includes("hooks.foreground") && (
+          <TerminalFocus />
+        )}
       <div className="approval-card">
         <h3>最近会话</h3>
         {!hooks.sessions.length && (

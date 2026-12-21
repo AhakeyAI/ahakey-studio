@@ -1,3 +1,4 @@
+import { platform } from "../../platform";
 import { useEffect, useRef, useState } from "react";
 import { ahaTypeRequest, normalizeError } from "../../runtime/client";
 import type { AhaTypeRequest, ClientView } from "../../runtime/types";
@@ -222,32 +223,42 @@ export function AhaTypePanel({ runtime }: { runtime: ClientView }) {
           {accountNotices[view.notice]}
         </p>
       )}
-      <p className="field-hint">
-        先通过 macOS 语音识别得到文字，再交给 AhaType 整理；AhaType 不接收录音。
-      </p>
-      <label className="ahatype-toggle">
-        <input
-          type="checkbox"
-          checked={view?.enabled ?? false}
-          disabled={!ready || busy}
-          onChange={(e) =>
-            void request({ action: "setEnabled", enabled: e.target.checked })
-          }
-        />
-        启用 AhaType 云端整理
-      </label>
-      <p className="field-hint">
-        在 Key 1 中分别设置短按和长按是否整理。每段录音开始时确定处理方式。
-      </p>
+      {platform.voice && (
+        <>
+          <p className="field-hint">
+            先通过 macOS 语音识别得到文字，再交给 AhaType 整理；AhaType
+            不接收录音。
+          </p>
+          <label className="ahatype-toggle">
+            <input
+              type="checkbox"
+              checked={view?.enabled ?? false}
+              disabled={!ready || busy}
+              onChange={(e) =>
+                void request({
+                  action: "setEnabled",
+                  enabled: e.target.checked,
+                })
+              }
+            />
+            启用 AhaType 云端整理
+          </label>
+          <p className="field-hint">
+            在 Key 1 中分别设置短按和长按是否整理。每段录音开始时确定处理方式。
+          </p>
+        </>
+      )}
       {problem && (
         <p className="inline-notice" role="alert">
           {problem}
         </p>
       )}
-      <p className="field-hint">
-        整理超过 8
-        秒或服务不可用时使用本地原文。额度不足、会员到期和网络错误会保留登录状态。
-      </p>
+      {platform.voice && (
+        <p className="field-hint">
+          整理超过 8
+          秒或服务不可用时使用本地原文。额度不足、会员到期和网络错误会保留登录状态。
+        </p>
+      )}
     </div>
   );
 }

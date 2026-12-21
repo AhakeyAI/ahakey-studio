@@ -1,5 +1,6 @@
+import { platform } from "../../platform";
 import { DeviceDiscovery } from "./DeviceDiscovery";
-import { InputSettings } from "./InputSettings";
+import { InputSettings } from "../../platform/macos/InputSettings";
 import { ServicePanel } from "../../components/ServicePanel";
 import { useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
@@ -61,53 +62,58 @@ export function SystemPanel({ runtime }: { runtime: ClientView }) {
           disabled={!desktop || busy !== null}
           onClick={() => void open("bluetooth")}
         >
-          {busy === "bluetooth" ? "正在打开…" : "打开蓝牙权限"}
+          {busy === "bluetooth" ? "正在打开…" : platform.bluetoothLabel}
         </button>
       </div>
       <DeviceDiscovery runtime={runtime} />
-      <div className="system-card" role="region" aria-label="输入监控状态">
-        <div className="section-heading">
-          <h2>输入监控</h2>
-          <span
-            className={`badge ${input?.permission === "granted" ? "positive" : ""}`}
+      {platform.systemNotice && (
+        <p className="inline-notice">{platform.systemNotice}</p>
+      )}
+      {platform.inputMonitor && (
+        <div className="system-card" role="region" aria-label="输入监控状态">
+          <div className="section-heading">
+            <h2>输入监控</h2>
+            <span
+              className={`badge ${input?.permission === "granted" ? "positive" : ""}`}
+            >
+              {input
+                ? (permissionLabels[input.permission] ?? "尚未核对")
+                : "状态未知"}
+            </span>
+          </div>
+          <InputSettings />
+          <h3>
+            {!online
+              ? "等待 Runtime 连接"
+              : input
+                ? (inputStatuses[input.status] ?? "暂不识别此状态")
+                : "当前 Runtime 未提供输入状态"}
+          </h3>
+          {input?.status === "permissionRequired" ||
+          input?.status === "permissionDenied" ? (
+            <p className="inline-notice">
+              请在“隐私与安全性 → 输入监控”中开启系统列出的 AhaKey
+              组件，然后返回这里核对。若系统要求退出并重新打开，请先等待设备写入结束。
+            </p>
+          ) : null}
+          {input?.status === "error" ? (
+            <p className="inline-error">
+              后台输入组件启动或运行失败。可先核对权限，再在概览中关闭并重新启动
+              Runtime。
+            </p>
+          ) : null}
+          {input?.status === "listening" && input.permission === "granted" ? (
+            <p>已识别 {input.devices.length} 个输入连接。</p>
+          ) : null}
+          <button
+            className="secondary-button"
+            disabled={!desktop || busy !== null}
+            onClick={() => void open("inputMonitoring")}
           >
-            {input
-              ? (permissionLabels[input.permission] ?? "尚未核对")
-              : "状态未知"}
-          </span>
+            {busy === "inputMonitoring" ? "正在打开…" : "打开输入监控权限"}
+          </button>
         </div>
-        <InputSettings />
-        <h3>
-          {!online
-            ? "等待 Runtime 连接"
-            : input
-              ? (inputStatuses[input.status] ?? "暂不识别此状态")
-              : "当前 Runtime 未提供输入状态"}
-        </h3>
-        {input?.status === "permissionRequired" ||
-        input?.status === "permissionDenied" ? (
-          <p className="inline-notice">
-            请在“隐私与安全性 → 输入监控”中开启系统列出的 AhaKey
-            组件，然后返回这里核对。若系统要求退出并重新打开，请先等待设备写入结束。
-          </p>
-        ) : null}
-        {input?.status === "error" ? (
-          <p className="inline-error">
-            后台输入组件启动或运行失败。可先核对权限，再在概览中关闭并重新启动
-            Runtime。
-          </p>
-        ) : null}
-        {input?.status === "listening" && input.permission === "granted" ? (
-          <p>已识别 {input.devices.length} 个输入连接。</p>
-        ) : null}
-        <button
-          className="secondary-button"
-          disabled={!desktop || busy !== null}
-          onClick={() => void open("inputMonitoring")}
-        >
-          {busy === "inputMonitoring" ? "正在打开…" : "打开输入监控权限"}
-        </button>
-      </div>
+      )}
       <ServicePanel />
       {opened ? (
         <p className="inline-notice" role="status" aria-label="权限设置状态">

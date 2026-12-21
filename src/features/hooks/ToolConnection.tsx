@@ -1,3 +1,4 @@
+import { platform } from "../../platform";
 import { useEffect, useState } from "react";
 import {
   toolIntegration,
@@ -23,6 +24,13 @@ export const names: Record<DeveloperTool, string> = {
   deepSeekHarness: "DeepSeek Harness",
 };
 
+function supported(tool: string) {
+  return (
+    platform.nativeStatusHooks ||
+    ["codex", "cursor", "claude", "kimi", "workBuddy"].includes(tool)
+  );
+}
+
 export function ToolConnection({ runtime }: { runtime: ClientView }) {
   const [tool, setTool] = useState<DeveloperTool>("codex");
   return (
@@ -34,11 +42,13 @@ export function ToolConnection({ runtime }: { runtime: ClientView }) {
           value={tool}
           onChange={(event) => setTool(event.target.value as DeveloperTool)}
         >
-          {Object.entries(names).map(([id, name]) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
+          {Object.entries(names)
+            .filter(([id]) => supported(id))
+            .map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
         </select>
       </label>
       <Connection key={tool} tool={tool} runtime={runtime} />
@@ -68,12 +78,13 @@ export function HookDirectory({ runtime }: { runtime: ClientView }) {
         onToggle={(e) => expand(e.currentTarget.open)}
       >
         <summary>添加状态同步工具</summary>
-        {runtime.inspection?.methods.includes("hooks.hostEvent") && (
-          <p className="field-hint">
-            Orca、T3 Code 和 LobeHub 通过底层工具的 Hook
-            识别。接入对应工具后，在宿主里新建会话即可。
-          </p>
-        )}
+        {platform.nativeStatusHooks &&
+          runtime.inspection?.methods.includes("hooks.hostEvent") && (
+            <p className="field-hint">
+              Orca、T3 Code 和 LobeHub 通过底层工具的 Hook
+              识别。接入对应工具后，在宿主里新建会话即可。
+            </p>
+          )}
         {more && (
           <div className="hook-rows">
             {(
@@ -87,9 +98,11 @@ export function HookDirectory({ runtime }: { runtime: ClientView }) {
                 "openClaw",
                 "deepSeekHarness",
               ] as const
-            ).map((tool) => (
-              <Connection key={tool} tool={tool} runtime={runtime} compact />
-            ))}
+            )
+              .filter(supported)
+              .map((tool) => (
+                <Connection key={tool} tool={tool} runtime={runtime} compact />
+              ))}
           </div>
         )}
       </details>

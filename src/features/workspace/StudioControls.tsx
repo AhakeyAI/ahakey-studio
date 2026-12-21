@@ -1,3 +1,4 @@
+import { platform } from "../../platform";
 import { LightSummary } from "../settings/LightSummary";
 import { useRef, useState } from "react";
 import { StudioIcon } from "../../components/StudioIcon";
@@ -170,7 +171,9 @@ export function InspectorPreview({
           <>
             <dt>{selectedKey === 0 ? "输入方式" : "按键动作"}</dt>
             <dd>尚未读取当前设置</dd>
-            {selectedKey === 0 && <VoiceBridge runtime={runtime} />}
+            {platform.voice && selectedKey === 0 && (
+              <VoiceBridge runtime={runtime} />
+            )}
             <dt>按键描述</dt>
             <dd>{caption}</dd>
           </>

@@ -1,3 +1,4 @@
+import { platform } from "../../platform";
 import { useState } from "react";
 import type { ClientView } from "../../runtime/types";
 import { SystemPanel } from "../system/SystemPanel";
@@ -43,18 +44,21 @@ export function SetupGuide({
   return (
     <div className="setup-guide">
       <nav className="setup-steps" aria-label="设置步骤">
-        {["连接键盘", "语音与权限", "连接开发工具", "完成"].map(
-          (name, index) => (
-            <button
-              key={name}
-              aria-current={step === index ? "step" : undefined}
-              className={step === index ? "primary-button" : "secondary-button"}
-              onClick={() => setStep(index)}
-            >
-              {name}
-            </button>
-          ),
-        )}
+        {[
+          "连接键盘",
+          platform.voice ? "语音与权限" : "系统与设备",
+          "连接开发工具",
+          "完成",
+        ].map((name, index) => (
+          <button
+            key={name}
+            aria-current={step === index ? "step" : undefined}
+            className={step === index ? "primary-button" : "secondary-button"}
+            onClick={() => setStep(index)}
+          >
+            {name}
+          </button>
+        ))}
       </nav>
       {step === 0 ? (
         <section className="system-card">
@@ -66,7 +70,9 @@ export function SetupGuide({
       {step === 1 ? (
         <>
           <SystemPanel runtime={runtime} />
-          <VoicePanel key={runtime.generation} runtime={runtime} />
+          {platform.voice && (
+            <VoicePanel key={runtime.generation} runtime={runtime} />
+          )}
         </>
       ) : null}
       {step === 2 ? <ToolConnection runtime={runtime} /> : null}
@@ -75,7 +81,7 @@ export function SetupGuide({
           <h3>设置进度</h3>
           <ul>
             <li>键盘：{keyboard ? "已连接" : "等待连接"}</li>
-            <li>语音键：{voice ? "已启用" : "尚未启用"}</li>
+            {platform.voice && <li>语音键：{voice ? "已启用" : "尚未启用"}</li>}
           </ul>
           <button className="primary-button" onClick={finish}>
             进入 Studio

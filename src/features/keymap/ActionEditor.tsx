@@ -1,3 +1,4 @@
+import { platform } from "../../platform";
 import { ShortcutRecorder } from "./ShortcutRecorder";
 import type { Action, MacroStep, Modifier } from "../../runtime/types";
 import { validateAction } from "./model";
@@ -187,9 +188,7 @@ export function ActionEditor({
         </label>
       )}
       {action?.type === "consumer" && action.usage === 0xcf ? (
-        <p className="field-hint">
-          交给 macOS 系统听写，Studio 不启动录音。仅更改当前模式的 Voice 键。
-        </p>
+        <p className="field-hint">{platform.consumerHint}</p>
       ) : null}
       {action?.type === "shortcut" ? (
         <>

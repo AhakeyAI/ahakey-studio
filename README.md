@@ -6,7 +6,10 @@ AhaKey Runtime 的桌面端，基于 Tauri 2、React 19 和 TypeScript。设备�
 
 ## 开发
 
-需要 Node.js、Rust 和平台的 Tauri 构建依赖；macOS 使用 Xcode Command Line Tools。先构建相邻的 `ahakey-runtime-rust` 仓库，或通过 `AHAKEY_RUNTIME_BINARY` 指定 Runtime，并将匹配的 `ahakey-input-monitor` 放在同目录（也可用 `AHAKEY_INPUT_MONITOR_BINARY` 指定）。默认开发与打包命令从相邻 Runtime 源码构建 macOS 输入 helper，并构建 supervisor、核对架构和准备原生组件；Release 构建需要对应的 Release Runtime。
+需要 Node.js、Python 3 和平台的 Tauri 构建依赖。在相邻的 `ahakey-runtime-rust` 仓库运行 `cargo build --locked --bins`，然后在 Studio 目录运行下方命令。发布构建的 Runtime 也要使用 `--release`。使用预编译文件时可设置 `AHAKEY_RUNTIME_BINARY`，并在同一目录放置配套 Hook。
+
+- macOS 需要 Xcode Command Line Tools。开发构建会准备输入监听、语音助手、后台管理进程和刷机工具。指定外部 Runtime 时还需提供同目录的 `AhaKey Speech.app` 和 `ahakey-input-monitor`，也可以通过 `AHAKEY_INPUT_MONITOR_BINARY` 单独指定输入组件。
+- Windows 预览版只准备 `ahakey-runtime-rust.exe` 和 `ahakey-hook.exe`。请确保 `python3` 在 PATH 中可用。退出托盘时会关闭 Studio 启动的 Runtime，独立启动的 Runtime 不受影响。
 
 ```sh
 npm ci
@@ -14,6 +17,20 @@ npm run tauri dev
 ```
 
 `npm run dev` 提供前端浏览器预览。实际 Runtime IPC 在 Tauri Rust 宿主中执行，认证 token 不进入 WebView。
+
+## 平台实现
+
+| 目录 | 职责 |
+| --- | --- |
+| `src/platform/` | 选择平台能力和更新面板。macOS 独有的灵动岛、权限设置、终端高亮和刷机入口放在 `macos/` |
+| `src-tauri/src/platform/macos/` | launchd 与 supervisor、系统设置、原生状态 Hook、灵动岛、固件和更新 |
+| `src-tauri/src/platform/windows/` | 托盘持有的 Runtime 子进程、Windows 设置、Hook 路径和无控制台启动 |
+| `src-tauri/src/service.rs`、`runtime_client.rs`、`runtime_session.rs` | 共用服务状态、外部 Runtime 识别、认证、订阅和请求处理 |
+| `src/features/`、`src/runtime/` | 共用界面、设备编辑、事务及 Runtime 协议 |
+
+新增系统能力时先在目标平台实现，在 `src/platform/` 声明可用范围。公共页面按能力显示入口。原生文件单独暂存到 `resources/bin/` 和 `resources/windows/`，各自的 Tauri 配置将对应文件映射到包内 `bin/`。
+
+Windows 预览版保留设备读写、灯效、屏幕、开发工具接入和屏幕审批。语音录入、实体审批键、固件升级与应用更新尚未开放。在 Windows 上设置 `AHAKEY_RUNTIME_BINARY` 后运行 `cargo test --manifest-path src-tauri/Cargo.toml --test windows_service -- --ignored` 可用模拟设备检查后台启停、复用及外部进程保护。
 
 ## 当前实现
 

@@ -1,3 +1,4 @@
+import { platform } from "../../platform";
 import { VoiceBridge } from "../workspace/StudioControls";
 import { StudioIcon } from "../../components/StudioIcon";
 import { DeferredTranscripts } from "../voice/DeferredTranscripts";
@@ -59,7 +60,9 @@ export function KeymapPanel({
   const voice = runtime.inspection?.snapshot.voice;
   const appliedVoice = voice?.routes?.[device.deviceId]?.[mode] ?? null;
   const supportsVoiceRoutes =
-    selected === 0 && !!runtime.inspection?.methods.includes("voice.routes");
+    platform.voice &&
+    selected === 0 &&
+    !!runtime.inspection?.methods.includes("voice.routes");
   const [document, setDocument] = useState<ConfigurationDocument | null>(null);
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -241,6 +244,7 @@ export function KeymapPanel({
   }) {
     if (locked || !ready || !supportsWrite) return;
     if (
+      platform.voice &&
       selected === 0 &&
       voiceSettings.preset === "appTranscription" &&
       (voiceSettings.policy.shortPressAhaType ||
@@ -339,6 +343,7 @@ export function KeymapPanel({
           },
         });
   const consumerSupported =
+    platform.voice &&
     selected === 0 &&
     device.information?.capabilities.consumerRoutes === "supported";
   const displayedAction = editing
@@ -357,7 +362,7 @@ export function KeymapPanel({
           {draft?.dirty ? "未写入" : current ? "设备当前值" : "待核对"}
         </span>
       </div>
-      {selected === 0 && !editing ? (
+      {platform.voice && selected === 0 && !editing ? (
         <DeferredTranscripts runtime={runtime} />
       ) : null}
       <ConfigurationReadControl
@@ -514,7 +519,9 @@ export function KeymapPanel({
             )}
             <dt>{selected === 0 ? "输入方式" : "按键动作"}</dt>
             <dd>{actionLabel(displayedAction)}</dd>
-            {selected === 0 && <VoiceBridge runtime={runtime} />}
+            {platform.voice && selected === 0 && (
+              <VoiceBridge runtime={runtime} />
+            )}
             <dt>按键描述</dt>
             <dd>{current ? current.description || "空描述" : "未读取"}</dd>
           </dl>

@@ -1,6 +1,6 @@
-import { useUpdates } from "./features/system/Updates";
+import { platform, useUpdates } from "./platform";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { FirmwarePanel } from "./features/system/FirmwarePanel";
+import { FirmwarePanel } from "./platform/macos/FirmwarePanel";
 import { VoiceHandoff } from "./features/voice/VoiceHandoff";
 import { HookCenter } from "./features/hooks/HookCenter";
 import {
@@ -10,7 +10,7 @@ import {
   hasControls,
 } from "./features/settings/DeviceControls";
 import { HookDirectory } from "./features/hooks/ToolConnection";
-import { useIsland } from "./features/workspace/useIsland";
+import { useIsland } from "./platform/macos/useIsland";
 import {
   useEffect,
   useLayoutEffect,
@@ -73,8 +73,6 @@ import {
 } from "./features/workspace/StudioControls";
 import "./App.css";
 import "./features/workspace/Workspace.css";
-
-const macDesktop = isTauri() && /Mac/.test(navigator.platform);
 
 type Sheet =
   | "device"
@@ -230,8 +228,7 @@ function DeviceDetails({
           device?.manualConnectionRequired &&
           device.connectionState === "disconnected" && (
             <p className="inline-notice" role="status">
-              已暂停自动重连。请在 macOS
-              蓝牙设置中确认键盘已配对，再点“连接设备”。
+              已暂停自动重连。请在系统蓝牙设置中确认键盘已配对，再点“连接设备”。
             </p>
           )}
         {device ? (
@@ -342,7 +339,7 @@ export default function App() {
   );
   const hardwareMode = device?.workMode;
   const island = useIsland(
-    macDesktop,
+    platform.island,
     selectedId || deviceId || "",
     (target) => {
       if (target === "lever") {
@@ -403,7 +400,7 @@ export default function App() {
     lever: "拨杆档位由键盘实时上报，切换实体拨杆可查看变化。",
     mode: "短按实体 Mode 键切换模式。双击左侧模式名称可重命名。",
   };
-  const status = runtime.inspection?.snapshot.voice?.status;
+  const status = platform.voice && runtime.inspection?.snapshot.voice?.status;
   const voice = online && status ? (voiceStatus[status] ?? "未就绪") : "未连接";
   const unchecked =
     16 -
@@ -411,7 +408,7 @@ export default function App() {
       controller.workspace.devices[deviceId ?? ""]?.keys ?? {},
     ).filter((key) => key.baseline).length;
   async function destination(target: "community" | "support" | "language") {
-    if (!macDesktop) {
+    if (!platform.nativeSettings) {
       if (target === "language") return openSheet("system");
       window.open(
         target === "community"
@@ -514,16 +511,18 @@ export default function App() {
           </button>
         </div>
         <div className="toolbar-spacer" />
-        <AhaTypeControl
-          runtime={runtime}
-          open={() => openSheet("ahatype")}
-          onError={setError}
-        />
+        {platform.voice && (
+          <AhaTypeControl
+            runtime={runtime}
+            open={() => openSheet("ahatype")}
+            onError={setError}
+          />
+        )}
         <button
           className="toolbar-service voice-status"
-          aria-label={"语音输入，" + voice}
-          title={"语音输入 · " + voice}
-          onClick={() => openSheet("voice")}
+          aria-label={!platform.voice ? "运行状态" : "语音输入，" + voice}
+          title={!platform.voice ? "系统与设备" : "语音输入 · " + voice}
+          onClick={() => openSheet(!platform.voice ? "system" : "voice")}
         >
           <i className={"status-dot " + (online ? "green" : "orange")} />
           <span>
@@ -620,9 +619,13 @@ export default function App() {
                   恢复出厂设置
                 </button>
               )}
-              <button onClick={() => openSheet("firmware")}>固件升级</button>
+              {platform.firmware && (
+                <button onClick={() => openSheet("firmware")}>固件升级</button>
+              )}
               <hr />
-              <button onClick={() => openSheet("voice")}>语音输入</button>
+              {platform.voice && (
+                <button onClick={() => openSheet("voice")}>语音输入</button>
+              )}
               <button onClick={() => openSheet("ahatype")}>AhaType 账户</button>
               <button
                 disabled={reconnecting}
@@ -640,7 +643,10 @@ export default function App() {
               </button>
               <button onClick={() => openSheet("about")}>
                 关于 AhaKey Studio{" "}
-                <span>{updates.latest ? "有新版本" : "检查更新"}</span>
+                <span>
+                  {platform.aboutLabel ??
+                    (updates.latest ? "有新版本" : "检查更新")}
+                </span>
               </button>
               <button
                 onClick={() => {
@@ -874,7 +880,8 @@ export default function App() {
               device={device}
             />
           )}
-          {sheet === "voice" &&
+          {platform.voice &&
+            sheet === "voice" &&
             device &&
             runtime.inspection?.methods.includes("voice.handoff") && (
               <VoiceHandoff
@@ -889,7 +896,7 @@ export default function App() {
                 device={device}
               />
             )}
-          {sheet === "voice" ? (
+          {platform.voice && sheet === "voice" ? (
             <VoicePanel key={runtime.generation} runtime={runtime} />
           ) : null}
           {sheet === "restore" &&
@@ -908,7 +915,7 @@ export default function App() {
             ) : (
               <p>请先连接键盘，再读取恢复状态。</p>
             ))}
-          {sheet === "firmware" ? (
+          {platform.firmware && sheet === "firmware" ? (
             <FirmwarePanel
               version={device?.information?.firmware.version}
               hardware={device?.information?.firmware.hardwareRevision}
