@@ -11,7 +11,13 @@ import {
 } from "./features/settings/DeviceControls";
 import { HookDirectory } from "./features/hooks/ToolConnection";
 import { useIsland } from "./features/workspace/useIsland";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { SettingsPanel } from "./features/settings/SettingsPanel";
 import { LeverPanel } from "./features/lever/LeverPanel";
@@ -57,6 +63,7 @@ import {
   needsSetup,
   rememberSetup,
 } from "./features/setup/SetupGuide";
+import { canCancelRead, cancelReads, subscribeReads } from "./runtime/reads";
 import { watchWindowClose } from "./runtime/window";
 import { AhaTypePanel } from "./features/ahatype/AhaTypePanel";
 import {
@@ -286,6 +293,14 @@ export default function App() {
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => watchRuntime(setRuntime), []);
   useEffect(watchWindowClose, []);
+  const reading = useSyncExternalStore(subscribeReads, canCancelRead);
+  const stopReading = () =>
+    void cancelReads().catch(() => setError("取消读取失败，请检查后台连接。"));
+  const cancelButton = reading ? (
+    <button className="secondary-button" onClick={stopReading}>
+      取消读取
+    </button>
+  ) : null;
   useEffect(() => {
     const open = () => setSheet("ahatype");
     window.addEventListener("ahakey-open-ahatype", open);
@@ -319,6 +334,12 @@ export default function App() {
   const online = runtime.status === "connected";
   const ready = online && device?.connectionState === "ready";
   const deviceId = device?.deviceId;
+  useLayoutEffect(
+    () => () => {
+      void cancelReads().catch(() => {});
+    },
+    [deviceId, mode, part, selectedKey, sheet, runtime.generation],
+  );
   const hardwareMode = device?.workMode;
   const island = useIsland(
     macDesktop,
@@ -624,8 +645,8 @@ export default function App() {
               <button
                 onClick={() => {
                   if (menu.current) menu.current.open = false;
-                  void getCurrentWindow()
-                    .hide()
+                  void cancelReads()
+                    .then(() => getCurrentWindow().hide())
                     .catch(() => setError("无法隐藏窗口。"));
                 }}
               >
@@ -671,6 +692,7 @@ export default function App() {
           <div className="inspector-title">
             <StudioIcon name={icon} size={23} />
             <h2 title={title}>{title}</h2>
+            {!sheet && cancelButton}
             <button
               className="icon-button"
               aria-label="配置帮助"
@@ -809,15 +831,18 @@ export default function App() {
             setSheet(null);
           }}
           actions={
-            <button
-              className="secondary-button"
-              onClick={() => {
-                if (sheet === "welcome") rememberSetup();
-                setSheet(null);
-              }}
-            >
-              {sheet === "welcome" ? "关闭引导" : "完成"}
-            </button>
+            <>
+              {cancelButton}
+              <button
+                className="secondary-button"
+                onClick={() => {
+                  if (sheet === "welcome") rememberSetup();
+                  setSheet(null);
+                }}
+              >
+                {sheet === "welcome" ? "关闭引导" : "完成"}
+              </button>
+            </>
           }
         >
           {sheet === "device" ? (

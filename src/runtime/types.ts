@@ -151,7 +151,7 @@ export type ReadTarget =
 export interface ConfigurationRead {
   requestId?: string;
   target?: ReadTarget;
-  status: "reading" | "completed" | "failed";
+  status: "reading" | "completed" | "failed" | "cancelled";
   attempt: number;
   maxAttempts: number;
   errorCode: string | null;

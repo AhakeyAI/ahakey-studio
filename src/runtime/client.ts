@@ -1,3 +1,10 @@
+import {
+  afterCancellations,
+  beginConfigurationRead,
+  observeRead,
+  setReadSupport,
+  trackDeviceRead,
+} from "./reads";
 import { ahaTypeError } from "../features/ahatype/model";
 import type { PreparedResource, OledDocument, OledRequest } from "./types";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
@@ -46,7 +53,14 @@ export function watchRuntime(onUpdate: (view: ClientView) => void): () => void {
   const channel = new Channel<ClientView>();
   let stopped = false;
   channel.onmessage = (view) => {
-    if (!stopped) onUpdate(view);
+    if (!stopped) {
+      setReadSupport(
+        view.generation,
+        view.status === "connected" &&
+          !!view.inspection?.methods.includes("configuration.cancelRead"),
+      );
+      onUpdate(view);
+    }
   };
   const attached = invoke("runtime_watch", { listenerId, channel }).catch(
     (error) => {
@@ -79,28 +93,40 @@ export function readConfiguration(
   deviceId: string,
 ): Promise<ConfigurationDocument> {
   requireDesktop();
-  return invoke("runtime_configuration", { generation, deviceId });
+  return invoke<ConfigurationDocument>("runtime_configuration", {
+    generation,
+    deviceId,
+  }).then((document) => {
+    observeRead(generation, deviceId, document.read);
+    return document;
+  });
 }
 export function readLever(
   generation: number,
   deviceId: string,
 ): Promise<Device> {
   requireDesktop();
-  return invoke("runtime_lever", { generation, deviceId });
+  return trackDeviceRead(generation, deviceId, (readId) =>
+    invoke<Device>("runtime_lever", { generation, deviceId, readId }),
+  );
 }
 export function editLever(
   generation: number,
   request: LeverEdit,
 ): Promise<{ operationId: string; status: string }> {
   requireDesktop();
-  return invoke("runtime_edit_lever", { generation, request });
+  return afterCancellations(generation, request.deviceId, () =>
+    invoke("runtime_edit_lever", { generation, request }),
+  );
 }
 export function applyKeymap(
   generation: number,
   request: KeymapRequest,
 ): Promise<{ operationId: string; status: string }> {
   requireDesktop();
-  return invoke("runtime_keymap", { generation, request });
+  return afterCancellations(generation, request.deviceId, () =>
+    invoke("runtime_keymap", { generation, request }),
+  );
 }
 export function readOperation(
   generation: number,
@@ -160,6 +186,7 @@ export function describeError(error: unknown): string {
   return (
     (
       {
+        READ_CANCELLED: "已取消读取。",
         VOICE_DEVICE_REQUIRED:
           "请在语音设置中关联当前蓝牙键盘，再启用已保存的语音预设。",
         VOICE_FN_UNAVAILABLE:
@@ -181,14 +208,18 @@ export function readOled(
   deviceId: string,
 ): Promise<OledDocument> {
   requireDesktop();
-  return invoke("runtime_oled", { generation, deviceId });
+  return trackDeviceRead(generation, deviceId, (readId) =>
+    invoke<OledDocument>("runtime_oled", { generation, deviceId, readId }),
+  );
 }
 export function editScreen(
   generation: number,
   request: import("./types").OledEditRequest,
 ): Promise<{ operationId: string; status: string }> {
   requireDesktop();
-  return invoke("runtime_edit_oled", { generation, request });
+  return afterCancellations(generation, request.deviceId, () =>
+    invoke("runtime_edit_oled", { generation, request }),
+  );
 }
 export function limitResource(
   generation: number,
@@ -262,7 +293,9 @@ export function editBrightness(
   request: ConfigurationPatch,
 ): Promise<{ operationId: string; status: string }> {
   requireDesktop();
-  return invoke("runtime_edit_brightness", { generation, request });
+  return afterCancellations(generation, request.deviceId, () =>
+    invoke("runtime_edit_brightness", { generation, request }),
+  );
 }
 
 export function patchConfiguration(
@@ -270,7 +303,9 @@ export function patchConfiguration(
   request: ConfigurationPatch,
 ): Promise<{ operationId: string; status: string }> {
   requireDesktop();
-  return invoke("runtime_patch_configuration", { generation, request });
+  return afterCancellations(generation, request.deviceId, () =>
+    invoke("runtime_patch_configuration", { generation, request }),
+  );
 }
 
 export function startComponentRead(
@@ -279,14 +314,18 @@ export function startComponentRead(
   target: import("./types").ReadTarget,
 ): Promise<import("./types").ConfigurationRead> {
   requireDesktop();
-  return invoke("runtime_read_component", { generation, deviceId, target });
+  return beginConfigurationRead(generation, deviceId, () =>
+    invoke("runtime_read_component", { generation, deviceId, target }),
+  );
 }
 export function startConfigurationRead(
   generation: number,
   deviceId: string,
 ): Promise<import("./types").ConfigurationRead> {
   requireDesktop();
-  return invoke("runtime_read_configuration", { generation, deviceId });
+  return beginConfigurationRead(generation, deviceId, () =>
+    invoke("runtime_read_configuration", { generation, deviceId }),
+  );
 }
 
 export function voiceRequest(
@@ -339,19 +378,28 @@ export function deviceControl(
   control: DeviceControl,
 ) {
   requireDesktop();
-  return invoke<{
-    restore?: RestoreStatus;
-    defaultsMatch?: boolean;
-    minutes?: number;
-    mode?: number;
-    effect?: number;
-    effects?: number[];
-    acknowledged?: boolean;
-    preview?: boolean;
-  }>("runtime_device_control", {
-    generation,
-    request: { deviceId, connectionId, control },
-  });
+  const send = (readId?: string) =>
+    invoke<{
+      restore?: RestoreStatus;
+      defaultsMatch?: boolean;
+      minutes?: number;
+      mode?: number;
+      effect?: number;
+      effects?: number[];
+      acknowledged?: boolean;
+      preview?: boolean;
+    }>("runtime_device_control", {
+      generation,
+      request: {
+        deviceId,
+        connectionId,
+        control,
+        ...(readId ? { readId } : {}),
+      },
+    });
+  return ["readLights", "readStandby", "readRestore"].includes(control.action)
+    ? trackDeviceRead(generation, deviceId, send)
+    : afterCancellations(generation, deviceId, send);
 }
 export function hooksRequest(
   generation: number,

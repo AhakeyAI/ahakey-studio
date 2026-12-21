@@ -45,6 +45,39 @@ test("entering editing first reads exactly the selected key and freezes its fres
     description: "Fresh voice",
   });
 });
+test("cancel a pending read, switch keys and immediately save the next edit", async ({
+  page,
+}) => {
+  await page.evaluate(() =>
+    (
+      window as unknown as { studioTest: Harness }
+    ).studioTest.holdComponentRead(),
+  );
+  const edit = page.getByRole("button", { name: "修改", exact: true });
+  await edit.click();
+  const cancel = page.getByRole("button", { name: "取消读取", exact: true });
+  await expect(cancel).toBeVisible();
+  expect(
+    await cancel.evaluate(
+      (element) =>
+        element.clientWidth >= element.scrollWidth &&
+        element.clientHeight >= element.scrollHeight,
+    ),
+  ).toBe(true);
+  await cancel.click();
+  await expect(cancel).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Key 2，批准键", exact: true })
+    .click();
+  await edit.click();
+  await page.getByLabel("按键描述", { exact: true }).fill("After cancel");
+  await page.getByRole("button", { name: "写入键盘", exact: true }).click();
+  const requests = await page.evaluate(
+    () => (window as unknown as { studioTest: Harness }).studioTest.requests,
+  );
+  expect(requests).toHaveLength(1);
+  expect(requests[0].keys[0].index).toBe(1);
+});
 test("unsupported target retains other keys and keeps the existing draft", async ({
   page,
 }) => {

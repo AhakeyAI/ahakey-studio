@@ -131,7 +131,11 @@ export async function installRuntime(
           protocol: { major: 1, minor: 0 },
           methods: [
             ...(scoped
-              ? ["configuration.readComponent", "brightness.edit"]
+              ? [
+                  "configuration.readComponent",
+                  "configuration.cancelRead",
+                  "brightness.edit",
+                ]
               : []),
             "configuration.get",
             "lever.get",
@@ -315,7 +319,23 @@ export async function installRuntime(
             }
             return result;
           }
+          if (command === "runtime_cancel_read") {
+            const read = state.document.read;
+            if (
+              args.generation !== view.generation ||
+              args.deviceId !== state.document.deviceId ||
+              read?.status !== "reading" ||
+              args.requestId !== read.requestId
+            )
+              return { cancelled: false };
+            state.document.read = { ...read, status: "cancelled" };
+            view.configurationEpochs["mock-x1"] = crypto.randomUUID();
+            publish();
+            return { cancelled: true };
+          }
           if (command === "runtime_read_component") {
+            if (state.document.read?.status === "reading")
+              throw { code: "BUSY", message: "上次读取未结束" };
             const target: ReadTarget = args.target;
             w.studioTest.componentReads.push({
               deviceId: args.deviceId,

@@ -487,7 +487,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.inspector-title button {
+.inspector-title .secondary-button {
+  flex: none;
+  margin-left: auto;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+.inspector-title .secondary-button + .icon-button {
+  margin-left: 0;
+}
+.inspector-title .icon-button {
   margin-left: auto;
   color: #ababaf;
   flex: none;

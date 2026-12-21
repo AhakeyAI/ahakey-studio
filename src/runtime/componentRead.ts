@@ -1,3 +1,4 @@
+import { cancelConfigurationRead } from "./reads";
 import { readConfiguration, startComponentRead } from "./client";
 import type { ConfigurationDocument, ReadTarget } from "./types";
 
@@ -9,6 +10,7 @@ export async function readComponentForEditing(
   isCurrent: () => boolean,
 ): Promise<ConfigurationDocument> {
   let stopped = false;
+  let requestId: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const current = () => {
     if (stopped || !isCurrent())
@@ -17,6 +19,9 @@ export async function readComponentForEditing(
   const work = async () => {
     current();
     const accepted = await startComponentRead(generation, deviceId, target);
+    requestId = accepted.requestId;
+    if (stopped && requestId)
+      await cancelConfigurationRead(generation, deviceId, requestId);
     current();
     if (!accepted.requestId)
       throw new Error("后台未返回读取凭据，请更新配套 Runtime。");
@@ -29,6 +34,7 @@ export async function readComponentForEditing(
       )
         throw new Error("本次读取已被新的设备操作替换，请重新读取。");
       if (document.read.status === "completed") return document;
+      if (document.read.status === "cancelled") throw new Error("已取消读取。");
       if (document.read.status === "failed") {
         if (
           ["UNSUPPORTED_CONFIGURATION", "UNSUPPORTED_CAPABILITY"].includes(
@@ -57,5 +63,7 @@ export async function readComponentForEditing(
   } finally {
     stopped = true;
     clearTimeout(timer);
+    if (requestId)
+      await cancelConfigurationRead(generation, deviceId, requestId);
   }
 }

@@ -1,3 +1,4 @@
+import { canCancelRead, cancelReads } from "./reads";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -8,9 +9,15 @@ export function watchWindowClose(): () => void {
   let stopped = false;
   const attached = window.onCloseRequested(async (event) => {
     if (stopped) return;
-    if (document.querySelector('[data-retain-webview="true"]')) {
+    const retain = document.querySelector('[data-retain-webview="true"]');
+    if (retain || canCancelRead()) {
       event.preventDefault();
-      await window.hide();
+      try {
+        await cancelReads();
+      } finally {
+        if (retain) await window.hide();
+        else await window.destroy();
+      }
     }
     // onCloseRequested destroys the window when default is not prevented.
   });
