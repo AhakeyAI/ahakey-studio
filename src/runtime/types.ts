@@ -38,6 +38,7 @@ export interface Device {
   deviceId: string;
   name: string;
   connectionState: string;
+  manualConnectionRequired?: boolean;
   batteryPercent: number | null;
   workMode: number | null;
   lever: string | null;

@@ -219,6 +219,14 @@ function DeviceDetails({
           </div>
         </dl>
         <DeviceFacts information={ready ? device?.information : null} />
+        {online &&
+          device?.manualConnectionRequired &&
+          device.connectionState === "disconnected" && (
+            <p className="inline-notice" role="status">
+              已暂停自动重连。请在 macOS
+              蓝牙设置中确认键盘已配对，再点“连接设备”。
+            </p>
+          )}
         {device ? (
           <details className="secondary-details">
             <summary>设备标识</summary>
