@@ -51,6 +51,11 @@ public final class VibeBarController {
                 onOpenLever: { state.onOpenLever?() },
                 onOpenVoice: { state.onOpenVoice?() },
                 onOpenAgent: { state.onOpenAgentWindow?() },
+                onPreview: { [weak self] choice in
+                    guard let self, state.canPreview else { return }
+                    state.startPreview(choice)
+                    self.compactNow()
+                },
                 onExitIsland: { [weak self] in
                     onExitIsland()
                     self?.stop()
@@ -72,6 +77,7 @@ public final class VibeBarController {
     }
 
     public func stop() {
+        state?.endPreview()
         let notchToHide = notch
         windowProvider()?.orderOut(nil)
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
@@ -108,6 +114,7 @@ public final class VibeBarController {
     private func expandNow(on screen: NSScreen? = nil) {
         cancelPendingCompact()
         isExpanded = true
+        state?.endPreview()
         state?.onExpand?()
         requestPresentation(.expanded, on: screen ?? screenContainingPointer() ?? preferredScreen)
     }

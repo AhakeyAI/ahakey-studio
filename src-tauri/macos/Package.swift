@@ -11,6 +11,8 @@ let package = Package(
                 swiftSettings: [.swiftLanguageMode(.v6)]),
         .target(name: "VibeBar", dependencies: ["DynamicNotchKit"],
                 swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "VibeBarTests", dependencies: ["VibeBar"],
+                    swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "StudioIsland", dependencies: ["VibeBar"], path: "Bridge",
                 swiftSettings: [.swiftLanguageMode(.v5)])
     ]

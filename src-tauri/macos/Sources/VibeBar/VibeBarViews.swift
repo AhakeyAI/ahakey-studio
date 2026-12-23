@@ -49,11 +49,20 @@ struct VibeBarCompactKeyboardItem: View {
     let onFrameChanged: (CGRect, NSScreen) -> Void
 
     var body: some View {
+        let display = state.preview ?? state
         HStack(spacing: 6) {
+            if state.preview != nil {
+                Text(vibeBarText("示例", "Demo"))
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.cyan)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(.cyan.opacity(0.18), in: Capsule())
+            }
             switch VibeBarCompactLeadingStatus(
-                voiceRecording: state.voiceRecording,
-                agentIsWorking: state.agentIsWorking,
-                agentIsCompleted: state.agentIsCompleted
+                voiceRecording: display.voiceRecording,
+                agentIsWorking: display.agentIsWorking,
+                agentIsCompleted: display.agentIsCompleted
             ) {
             case .voiceInput:
                 Group {
@@ -69,22 +78,22 @@ struct VibeBarCompactKeyboardItem: View {
                 .frame(width: 20, height: 20)
                 .accessibilityLabel(vibeBarText("录音中", "Recording"))
             case .agentArtwork:
-                if let path = state.agentArtworkPath {
+                if let path = display.agentArtworkPath {
                     VibeBarLCDArtworkView(path: path, revision: 0)
                         .frame(width: 20, height: 20)
-                        .accessibilityLabel(vibeBarText(state.agentIsCompleted ? "已完成" : "工作中",
-                                                        state.agentIsCompleted ? "Done" : "Working"))
+                        .accessibilityLabel(vibeBarText(display.agentIsCompleted ? "已完成" : "工作中",
+                                                        display.agentIsCompleted ? "Done" : "Working"))
                 } else {
                     Image(systemName: "sparkles")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.indigo)
                         .frame(width: 20, height: 20)
                 }
-                VibeBarHookLightsView(state: state)
+                VibeBarHookLightsView(state: display)
             case .battery:
-                Image(systemName: state.keyboardConnected ? "keyboard.fill" : "keyboard")
+                Image(systemName: display.keyboardConnected ? "keyboard.fill" : "keyboard")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(state.keyboardConnected ? .cyan : .secondary)
+                    .foregroundStyle(display.keyboardConnected ? .cyan : .secondary)
                 Text(label)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
@@ -136,8 +145,9 @@ struct VibeBarCompactAgentItem: View {
     let onFrameChanged: (CGRect, NSScreen) -> Void
 
     var body: some View {
+        let display = state.preview ?? state
         HStack(spacing: 6) {
-            if let icon = state.agentIcon {
+            if let icon = display.agentIcon {
                 Image(nsImage: icon)
                     .resizable()
                     .scaledToFit()
@@ -148,18 +158,18 @@ struct VibeBarCompactAgentItem: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.indigo)
             }
-            Text(state.agentName ?? vibeBarText("会话", "Session"))
+            Text(display.agentName ?? vibeBarText("会话", "Session"))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white)
-            if state.agentIsWaiting {
+            if display.agentIsWaiting {
                 Text(vibeBarText("待确认", "Waiting"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.yellow)
-            } else if state.agentIsWorking {
+            } else if display.agentIsWorking {
                 Text(vibeBarText("工作中", "Working"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
-            } else if state.agentIsCompleted {
+            } else if display.agentIsCompleted {
                 Text(vibeBarText("已完成", "Done"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
@@ -226,6 +236,7 @@ struct VibeBarExpandedMenu: View {
     let onOpenLever: () -> Void
     let onOpenVoice: () -> Void
     let onOpenAgent: () -> Void
+    let onPreview: (VibeBarExample?) -> Void
     let onExitIsland: () -> Void
 
     var body: some View {
@@ -270,7 +281,7 @@ struct VibeBarExpandedMenu: View {
             }
 
             HStack(spacing: 8) {
-                Spacer()
+                demoButtons
                 Button(action: onExitIsland) {
                     Image(systemName: "power")
                         .font(.system(size: 12, weight: .semibold))
@@ -291,6 +302,37 @@ struct VibeBarExpandedMenu: View {
         .contentShape(Rectangle())
         .onAppear(perform: onAppear)
         .onHover(perform: onHoverChanged)
+    }
+
+    private var demoButtons: some View {
+        HStack(spacing: 5) {
+            Button { onPreview(nil) } label: {
+                Label(vibeBarText("状态示例", "Status demos"), systemImage: "play.circle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.cyan)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(height: 28)
+                    .contentShape(Rectangle())
+            }
+            .help(vibeBarText("依次预览四种状态，仅在灵动岛显示", "Preview all four states on the island only"))
+            .accessibilityIdentifier("island.demo.all")
+            ForEach(VibeBarExample.allCases, id: \.self) { example in
+                Button { onPreview(example) } label: {
+                    Text(example.label)
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(maxWidth: .infinity, minHeight: 26)
+                        .background(.white.opacity(0.11), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .accessibilityIdentifier("island.demo." + example.rawValue)
+                .accessibilityLabel(vibeBarText("预览", "Preview") + " " + example.label)
+                .help(vibeBarText("预览 6 秒，移回灵动岛可结束", "Preview for 6 seconds. Hover again to return to live status."))
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!state.canPreview)
+        .opacity(state.canPreview ? 1 : 0.45)
     }
 
     private var separator: String {
