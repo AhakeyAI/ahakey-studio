@@ -1,6 +1,12 @@
 # AhaKey Studio 与原生 macOS Build 809 的功能对照
 
-对照本机 AhaKey Studio 0.2.4（809）和 [desktop PR #205](https://github.com/AhakeyAI/desktop/pull/205) 的 [d19cee1](https://github.com/AhakeyAI/desktop/tree/d19cee1634fafbdd583488c9789e708032161d65/ahakeyconfig-mac)。本次 Tauri 版本为 0.2.1。蓝牙、按键监听、语音和工具审批通过 Rust Runtime。灵动岛、USB 升级窗口和工具适配器由随包原生代码提供。
+对照本机 AhaKey Studio 0.2.4（809）和 [desktop PR #205](https://github.com/AhakeyAI/desktop/pull/205) 的 [d19cee1](https://github.com/AhakeyAI/desktop/tree/d19cee1634fafbdd583488c9789e708032161d65/ahakeyconfig-mac)。本次 Tauri 版本为 0.2.2。蓝牙、按键监听、语音和工具审批通过 Rust Runtime。灵动岛、USB 升级窗口和工具适配器由随包原生代码提供。
+
+## 0.2.2 的灵动岛与语音输入
+
+- 空闲时显示键盘电量。AI 联动开启后，灵动岛按最近的工具事件显示工作中、等待确认或完成。多任务指示灯按键盘确认的四个槽位排列。
+- 将指针移到灵动岛上，点击「状态示例」依次查看单任务、多任务、录音和完成。也可以单独预览其中一项。示例带有标记，不会启用麦克风或发送审批。真实录音和待确认请求会结束示例。
+- 开启语音自动输入后，用实体 Voice 键录音时，Runtime 会为 Codex 等 Electron 应用准备辅助功能访问。松开后请保持原输入框聚焦，无法确认输入目标时可从剪贴板粘贴。
 
 ## 0.2.1 的连接和读取改进
 
@@ -40,10 +46,11 @@
 2. 固件升级目前使用内置与本地文件。在线签名固件目录、硬件自动选包和刷写后自动核对版本尚未接入。切勿把内置版本号当作该键盘的最新推荐版本。
 3. 单任务事件与四槽多任务显示已接入。多任务模式需当前连接的协议标识、亮度和 19 个资源位置均通过核对。尚需实测物理屏幕显示、前台任务高亮、固件断电保持和不同硬件修订的差异。
 4. 真实 AhaType 账户、付款、真人录音回填、工具安装后的真实会话及实体键审批仍需本次构建验收。当前未执行真实付款、安装第三方 Hook 或写入用户键盘。
-5. 本地构建取相邻 Runtime。Studio 0.2.1 发布包固定使用 [Runtime v0.2.1](https://github.com/AhakeyAI/ahakey-runtime-rust/commit/7bc6746c58e2c2c03900d96b36d7fdff448bd167)。独立旧 Runtime 在运行时，Studio 只显示其声明支持的能力。
+5. 本地构建取相邻 Runtime。Studio 0.2.2 发布包固定使用 [Runtime ffa74b5](https://github.com/AhakeyAI/ahakey-runtime-rust/commit/ffa74b521170ae2a29b7c599213e9ebdb835be2c)。独立旧 Runtime 在运行时，Studio 只显示其声明支持的能力。
 
 ## 可重复验证
 
+- 灵动岛示例隔离测试用 `swift test --package-path src-tauri/macos`。
 - 日常快测用 `npm run test:quick`，需要界面截图时运行 `STUDIO_SCREENSHOTS=1 npm run test:ui`。
 
 - Runtime 目录运行 `cargo test --locked` 及 `cargo build --locked --bins`。
