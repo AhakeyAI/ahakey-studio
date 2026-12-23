@@ -18,7 +18,7 @@ pub struct Island {
     pending: Mutex<Option<&'static str>>,
 }
 
-// The Swift controller sends only navigation actions. No device or approval commands.
+// Expanding can request a read of the current lever bindings. No writes or approvals.
 pub(crate) extern "C" fn route(action: i32) {
     let Some(app) = APP.get() else { return };
     let destination = match action {
@@ -29,6 +29,16 @@ pub(crate) extern "C" fn route(action: i32) {
         4 => Some("hooks"),
         5 => Some("tasks"),
         6 => Some("system"),
+        7 => {
+            if let Err(err) = tray::show_main(app) {
+                eprintln!("Cannot open Studio: {err}");
+            }
+            return;
+        }
+        8 => {
+            read_missing_lever(app);
+            return;
+        }
         _ => return,
     };
     if let Some(panel) = destination {
@@ -41,6 +51,40 @@ pub(crate) extern "C" fn route(action: i32) {
     }
     // A recreated window consumes the pending route when its listener mounts.
     let _ = app.emit_to("main", "studio-island-change", ());
+}
+
+// The position alone cannot tell us whether a programmable lever means Auto.
+fn read_missing_lever(app: &AppHandle) {
+    let client = app.state::<crate::RuntimeBridge>().client.clone();
+    let id = app.state::<Island>().selection.borrow().clone();
+    let observer = client.subscribe();
+    let view = observer.borrow();
+    let Some(inspection) = view.inspection.as_ref() else {
+        return;
+    };
+    if view.status != "connected"
+        || !inspection
+            .methods
+            .iter()
+            .any(|method| method == "lever.get")
+        || !inspection.snapshot.devices.iter().any(|device| {
+            device.device_id == id
+                && device.connection_state == "ready"
+                && device.lever_position.is_some()
+                && device
+                    .information
+                    .as_ref()
+                    .is_some_and(|info| info["lever"].is_null())
+        })
+    {
+        return;
+    }
+    let generation = view.generation;
+    tauri::async_runtime::spawn(async move {
+        // The next device.changed event will populate the tile. Leave it unknown
+        // when the device is busy, and retry on a later expansion, never on a timer.
+        let _ = client.lever(generation, id, None).await;
+    });
 }
 
 #[tauri::command]
@@ -92,27 +136,36 @@ fn projection(snapshot: Option<&Snapshot>, id: &str) -> Value {
     let hooks = snapshot
         .and_then(|s| s.hooks.as_ref())
         .unwrap_or(&Value::Null);
-    let active = hooks["preferences"]["enabled"] == true;
-    let mut sessions = hooks["sessions"]
+    let active = hooks["preferences"]["enabled"] == true
+        && hooks["preferences"]["deviceId"]
+            .as_str()
+            .is_none_or(|owner| owner == id);
+    // Use the latest event, including a session start or exit. An older
+    // completed task must not replace the tool the user just opened.
+    let session = hooks["sessions"]
         .as_array()
-        .into_iter()
         .filter(|_| active)
-        .flatten()
-        .filter(|s| matches!(s["status"].as_str(), Some("working" | "waiting" | "done")))
-        .collect::<Vec<_>>();
-    sessions.sort_by_key(|s| std::cmp::Reverse(s["updatedAtMs"].as_u64()));
-    let session = sessions.first().copied().unwrap_or(&Value::Null);
-    let tasks = sessions
-        .iter()
-        .take(4)
-        .filter_map(|s| s["status"].as_str())
-        .collect::<Vec<_>>();
+        .and_then(|sessions| {
+            sessions
+                .iter()
+                .min_by_key(|s| std::cmp::Reverse(s["updatedAtMs"].as_u64()))
+        })
+        .unwrap_or(&Value::Null);
+    let task = match session["event"].as_str() {
+        Some("SessionStart") => None,
+        Some("SessionEnd" | "Interrupt" | "PostToolUseFailure" | "StopFailure") => Some("done"),
+        _ => session["status"]
+            .as_str()
+            .filter(|status| matches!(*status, "working" | "waiting" | "done")),
+    };
     json!({
         "device":device.map(|d|&d.name),"mode":device.and_then(|d|d.work_mode),
         "battery":device.and_then(|d|d.battery_percent),"automatic":automatic,
+        "lightMode":device.and_then(|d|d.light_mode),
+        "hooksEnabled":active, "slots":device.filter(|_|active).and_then(|d|d.presentation_slots),
         "recording":voice["status"]=="recording"||voice["capturePhase"]=="recording",
         "listening":voice["available"]==true&&voice["preferences"]["enabled"]==true,
-        "tasks":tasks, "tool":session["host"].as_str().or_else(||session["tool"].as_str()),"task":session["status"].as_str()
+        "tool":session["host"].as_str().or_else(||session["tool"].as_str()),"task":task
     })
 }
 
@@ -126,6 +179,7 @@ pub fn install(app: &AppHandle, client: &RuntimeSession) {
     let mut observer = client.subscribe();
     tauri::async_runtime::spawn(async move {
         let mut previous = Value::Null;
+        let mut selected = selection.borrow_and_update().clone();
         loop {
             let payload = {
                 let view = observer.borrow_and_update();
@@ -134,7 +188,15 @@ pub fn install(app: &AppHandle, client: &RuntimeSession) {
                     .as_ref()
                     .filter(|_| view.status == "connected")
                     .map(|i| &i.snapshot);
-                projection(snapshot, &selection.borrow_and_update())
+                let mut payload = projection(snapshot, &selected);
+                // Only preserve last-known display values for the same device.
+                // A selection change clears previous below. Never use them for control.
+                if payload["device"].is_null() {
+                    for key in ["battery", "automatic", "lightMode"] {
+                        payload[key] = previous[key].clone();
+                    }
+                }
+                payload
             };
             if previous != payload {
                 let bytes = payload.to_string();
@@ -144,7 +206,11 @@ pub fn install(app: &AppHandle, client: &RuntimeSession) {
             }
             tokio::select! {
                 result=observer.changed()=>if result.is_err(){break;},
-                result=selection.changed()=>{if result.is_err(){break;} previous=Value::Null;}
+                result = selection.changed() => {
+                    if result.is_err() { break; }
+                    selected = selection.borrow_and_update().clone();
+                    previous = Value::Null;
+                }
             }
         }
     });
@@ -157,7 +223,7 @@ mod tests {
     fn island_selection_requires_live_telemetry_and_excludes_private_content() {
         let snapshot:Snapshot=serde_json::from_value(json!({
             "instanceId":"one","sequence":"1","operations":[],
-            "devices":[{"deviceId":"k","name":"X1","connectionState":"ready","batteryPercent":55,"lever":"automatic","workMode":2}],
+            "devices":[{"deviceId":"k","name":"X1","connectionState":"ready","batteryPercent":55,"lever":"automatic","workMode":2,"lightMode":6,"presentationSlots":[2,0,1,3]}],
             "voice":{"status":"recording","text":"private"},
             "hooks":{"preferences":{"enabled":true},"sessions":[
                 {"tool":"codex","status":"working","updatedAtMs":123,"cwd":"private"},
@@ -167,11 +233,24 @@ mod tests {
         let data = projection(Some(&snapshot), "k");
         assert_eq!(data["battery"], 55);
         assert_eq!(data["tool"], "codex");
-        assert_eq!(data["tasks"], json!(["working", "done"]));
+        assert_eq!(data["hooksEnabled"], true);
+        assert_eq!(projection(None, "k")["hooksEnabled"], false);
+        assert_eq!(data["lightMode"], 6);
+        assert_eq!(data["slots"], json!([2, 0, 1, 3]));
+        assert_eq!(data["task"], "working");
         assert_eq!(data["recording"], true);
         assert!(data["automatic"].is_null());
         assert!(!data.to_string().contains("private"));
         assert!(projection(Some(&snapshot), "other")["device"].is_null());
         assert_eq!(projection(None, "k")["recording"], false);
+
+        let mut single = snapshot;
+        single.devices[0].presentation_slots = None;
+        assert!(projection(Some(&single), "k")["slots"].is_null());
+        let latest = &mut single.hooks.as_mut().unwrap()["sessions"][0];
+        latest["event"] = json!("SessionStart");
+        assert!(projection(Some(&single), "k")["task"].is_null());
+        single.hooks.as_mut().unwrap()["sessions"][0]["event"] = json!("SessionEnd");
+        assert_eq!(projection(Some(&single), "k")["task"], "done");
     }
 }

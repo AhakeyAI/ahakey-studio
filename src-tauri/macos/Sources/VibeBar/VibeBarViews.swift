@@ -5,7 +5,9 @@ import SwiftUI
 /// Localizable.strings (Bundle.main, keyed by the Chinese wording like the rest of AhaKey Studio)
 /// and fall back to the English text when the host has no entry (for example VibeBarSmoke).
 func vibeBarText(_ key: String, _ fallback: String) -> String {
-    NSLocalizedString(key, tableName: nil, bundle: .main, value: Locale.preferredLanguages.first?.hasPrefix("zh") == true ? key : fallback, comment: "")
+    let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+    let value = chinese ? (key == "Off" ? "关闭" : key) : fallback
+    return NSLocalizedString(key, tableName: nil, bundle: .main, value: value, comment: "")
 }
 
 struct VibeBarLCDArtworkView: NSViewRepresentable {
@@ -149,7 +151,11 @@ struct VibeBarCompactAgentItem: View {
             Text(state.agentName ?? vibeBarText("会话", "Session"))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white)
-            if state.agentIsWorking {
+            if state.agentIsWaiting {
+                Text(vibeBarText("待确认", "Waiting"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.yellow)
+            } else if state.agentIsWorking {
                 Text(vibeBarText("工作中", "Working"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
@@ -287,8 +293,12 @@ struct VibeBarExpandedMenu: View {
         .onHover(perform: onHoverChanged)
     }
 
+    private var separator: String {
+        Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "" : " "
+    }
+
     private var batteryValue: String {
-        let prefix = vibeBarText("设备", "Device")
+        let prefix = vibeBarText("设备", "Device") + separator
         if let battery = state.batteryLevel {
             let value = state.telemetryIsStale ? "\(battery)%·\(vibeBarText("上次", "Last"))" : "\(battery)%"
             return prefix + value
@@ -297,7 +307,7 @@ struct VibeBarExpandedMenu: View {
     }
 
     private var leverValue: String {
-        let prefix = vibeBarText("拨杆", "Switch")
+        let prefix = vibeBarText("拨杆", "Switch") + separator
         guard state.leverKnown else { return prefix + vibeBarText("未知", "Unknown") }
         let value = state.leverIsAuto ? vibeBarText("自动", "Auto") : vibeBarText("手动", "Ask")
         return prefix + (state.telemetryIsStale ? "\(value)·\(vibeBarText("上次", "Last"))" : value)
@@ -310,7 +320,7 @@ struct VibeBarExpandedMenu: View {
     }
 
     private var voiceValue: String {
-        let prefix = vibeBarText("语音", "Voice")
+        let prefix = vibeBarText("语音", "Voice") + separator
         if state.voiceRecording { return prefix + vibeBarText("录音中", "Recording") }
         if state.voiceListening { return prefix + vibeBarText("开启", "On") }
         return prefix + vibeBarText("Off", "Off")
@@ -323,9 +333,11 @@ struct VibeBarExpandedMenu: View {
     }
 
     private var agentValue: String {
+        guard state.hooksEnabled else { return vibeBarText("AI 联动已暂停", "AI link paused") }
+        if state.agentIsWaiting { return vibeBarText("等待确认", "Awaiting approval") }
         guard state.agentIsWorking else { return vibeBarText("打开", "Open") }
         let working = vibeBarText("工作中", "Working")
-        return state.agentName.map { "\($0)\(working)" } ?? working
+        return state.agentName.map { $0 + separator + working } ?? working
     }
 
     private func statusTile(

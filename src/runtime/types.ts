@@ -41,6 +41,8 @@ export interface Device {
   manualConnectionRequired?: boolean;
   batteryPercent: number | null;
   workMode: number | null;
+  lightMode?: number;
+  presentationSlots?: [number, number, number, number];
   lever: string | null;
   leverPosition?: 0 | 1 | null;
   information?: DeviceInformation | null;

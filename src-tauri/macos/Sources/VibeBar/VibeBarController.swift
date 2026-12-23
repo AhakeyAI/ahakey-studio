@@ -108,6 +108,7 @@ public final class VibeBarController {
     private func expandNow(on screen: NSScreen? = nil) {
         cancelPendingCompact()
         isExpanded = true
+        state?.onExpand?()
         requestPresentation(.expanded, on: screen ?? screenContainingPointer() ?? preferredScreen)
     }
 

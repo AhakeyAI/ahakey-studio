@@ -74,6 +74,10 @@ pub struct Device {
     pub manual_connection_required: Option<bool>,
     pub battery_percent: Option<u8>,
     pub work_mode: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_mode: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presentation_slots: Option<[u8; 4]>,
     pub lever: Option<String>,
     #[serde(default)]
     pub lever_position: Option<u8>,

@@ -25,6 +25,8 @@ public final class VibeBarState: ObservableObject {
 
     @Published public var agentIcon: NSImage? = nil
     @Published public var agentName: String? = nil
+    @Published public var hooksEnabled = false
+    @Published public var agentIsWaiting = false
     @Published public var agentIsWorking: Bool = false
     @Published public var agentIsCompleted: Bool = false
     @Published public var agentStateValue: Int? = nil
@@ -37,6 +39,7 @@ public final class VibeBarState: ObservableObject {
     @Published public var lcdArtworkRevision: UInt64 = 0
     @Published public var lcdArtworkImage: NSImage? = nil
 
+    public var onExpand: (() -> Void)?
     public var onOpenMainWindow: (() -> Void)?
     public var onOpenDevice: (() -> Void)?
     public var onOpenLever: (() -> Void)?
