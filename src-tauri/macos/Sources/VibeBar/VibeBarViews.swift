@@ -29,9 +29,16 @@ struct VibeBarLCDArtworkView: NSViewRepresentable {
 enum VibeBarCompactLeadingStatus: Equatable {
     case voiceInput
     case agentArtwork
+    case battery
 
-    init(voiceRecording: Bool) {
-        self = voiceRecording ? .voiceInput : .agentArtwork
+    init(voiceRecording: Bool, agentIsWorking: Bool, agentIsCompleted: Bool = false) {
+        if voiceRecording {
+            self = .voiceInput
+        } else if agentIsWorking || agentIsCompleted {
+            self = .agentArtwork
+        } else {
+            self = .battery
+        }
     }
 }
 
@@ -41,7 +48,11 @@ struct VibeBarCompactKeyboardItem: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            switch VibeBarCompactLeadingStatus(voiceRecording: state.voiceRecording) {
+            switch VibeBarCompactLeadingStatus(
+                voiceRecording: state.voiceRecording,
+                agentIsWorking: state.agentIsWorking,
+                agentIsCompleted: state.agentIsCompleted
+            ) {
             case .voiceInput:
                 Group {
                     if let path = Bundle.main.url(forResource: "voice-waveform-white", withExtension: "gif",
@@ -68,6 +79,13 @@ struct VibeBarCompactKeyboardItem: View {
                         .frame(width: 20, height: 20)
                 }
                 VibeBarHookLightsView(state: state)
+            case .battery:
+                Image(systemName: state.keyboardConnected ? "keyboard.fill" : "keyboard")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(state.keyboardConnected ? .cyan : .secondary)
+                Text(label)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
             }
         }
         .padding(.horizontal, 0)
@@ -76,6 +94,11 @@ struct VibeBarCompactKeyboardItem: View {
             VibeBarFrameReporter(contentFrame: geometry.frame(in: .global), report: onFrameChanged)
         })
         .contentShape(Rectangle())
+    }
+
+    private var label: String {
+        guard let battery = state.batteryLevel else { return "—" }
+        return state.telemetryIsStale ? "\(battery)%·\(vibeBarText("上次", "Last"))" : "\(battery)%"
     }
 }
 
