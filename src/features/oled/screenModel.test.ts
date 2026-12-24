@@ -45,13 +45,11 @@ function setup() {
   workspace = setScreenResources(
     workspace,
     "device-a",
-    scope
-      .slice(1)
-      .map((target) => ({
-        target,
-        resource,
-        filename: `${slotId(target)}.png`,
-      })),
+    scope.slice(1).map((target) => ({
+      target,
+      resource,
+      filename: `${slotId(target)}.png`,
+    })),
   );
   const task = prepareScreen(workspace, "device-a", document, "base", scope);
   workspace = { ...workspace, screenTasks: [task] };
@@ -81,10 +79,11 @@ function setup() {
   return { workspace, task, receipt, operation };
 }
 describe("screen proposals and receipts", () => {
-  it("freezes dirty slot baselines across refresh, reload, device and scope changes", () => {
+  it("freezes slot baselines and rechecks reviewed changes before adoption", () => {
     const { workspace } = setup();
     const changed = structuredClone(document);
     changed.entries[1].writeState = "invalid";
+
     const refreshed = beginScreen(
       JSON.parse(JSON.stringify(workspace)),
       "device-a",
@@ -101,9 +100,25 @@ describe("screen proposals and receipts", () => {
     expect(() =>
       prepareScreen(other, "device-a", changed, "base", scope),
     ).toThrow(ScreenChanged);
+
+    const reviewed = { profile: "cp2", entry: changed.entries[1] };
+    expect(
+      prepareScreen(workspace, "device-a", changed, "fresh", scope, [reviewed])
+        .request.items[0].baseline,
+    ).toEqual(reviewed);
+    expect(() =>
+      prepareScreen(workspace, "device-a", document, "fresh", scope, [
+        reviewed,
+      ]),
+    ).toThrow(ScreenChanged);
+    const adopted = adoptScreen(workspace, "device-a", [reviewed]);
+    expect(adopted.screenDrafts["device-a"].slots["9"].dirty).toBe(false);
+    expect(adopted.screenDrafts["device-a"].slots["10"].dirty).toBe(true);
+    expect(adopted.screenTasks).toEqual(workspace.screenTasks);
   });
-  it("partial receipt clears only matching slot and revision, including after reload", () => {
+  it("applies receipts only to matching operations, slots, resources and revisions", () => {
     const { workspace, operation, receipt } = setup();
+
     const result = reconcileScreen(
       JSON.parse(JSON.stringify(workspace)),
       operation,
@@ -122,20 +137,18 @@ describe("screen proposals and receipts", () => {
     expect(completed.screenTasks[0].verified).toBe(true);
     expect(completed.screenDrafts["device-a"].slots["9"].dirty).toBe(true);
     expect(completed.screenDrafts["device-a"].slots["10"].dirty).toBe(false);
-  });
-  it("completed status without receipts cannot clear drafts or claim verification", () => {
-    const { workspace, operation } = setup();
-    const result = reconcileScreen(workspace, {
-      ...operation,
-      status: "completed",
-      effect: "complete",
-      oledReceipts: [],
-    });
-    expect(result.screenTasks[0].verified).toBe(false);
-    expect(result.screenDrafts["device-a"].slots["9"].dirty).toBe(true);
-  });
-  it("rejects wrong operation, device, resource, metadata or profile receipts", () => {
-    const { workspace, operation, receipt } = setup();
+
+    {
+      const result = reconcileScreen(workspace, {
+        ...operation,
+        status: "completed",
+        effect: "complete",
+        oledReceipts: [],
+      });
+      expect(result.screenTasks[0].verified).toBe(false);
+      expect(result.screenDrafts["device-a"].slots["9"].dirty).toBe(true);
+    }
+
     const bad = receipt(1);
     const variants: Operation[] = [
       { ...operation, deviceId: "device-b" },
@@ -165,36 +178,17 @@ describe("screen proposals and receipts", () => {
         reconcileScreen(workspace, op).screenDrafts["device-a"].slots["9"]
           .dirty,
       ).toBe(true);
-  });
-  it("reviewed overwrite is rechecked and adoption does not write another slot", () => {
-    const { workspace } = setup();
-    const changed = structuredClone(document);
-    changed.entries[1].writeState = "invalid";
-    const reviewed = { profile: "cp2", entry: changed.entries[1] };
-    expect(
-      prepareScreen(workspace, "device-a", changed, "fresh", scope, [reviewed])
-        .request.items[0].baseline,
-    ).toEqual(reviewed);
-    expect(() =>
-      prepareScreen(workspace, "device-a", document, "fresh", scope, [
-        reviewed,
-      ]),
-    ).toThrow(ScreenChanged);
-    const adopted = adoptScreen(workspace, "device-a", [reviewed]);
-    expect(adopted.screenDrafts["device-a"].slots["9"].dirty).toBe(false);
-    expect(adopted.screenDrafts["device-a"].slots["10"].dirty).toBe(true);
-    expect(adopted.screenTasks).toEqual(workspace.screenTasks);
-  });
-  it("a changed previously confirmed target is not cleared by an older receipt", () => {
-    const { workspace, operation, receipt } = setup();
-    const changed = receipt(1).baseline;
-    changed.entry.crc32 = 44;
-    const result = reconcileScreen(workspace, {
-      ...operation,
-      status: "failed",
-      oledConflict: { current: [changed] },
-    });
-    expect(result.screenDrafts["device-a"].slots["9"].dirty).toBe(true);
-    expect(result.screenTasks[0].receipts).toHaveLength(0);
+
+    {
+      const changed = receipt(1).baseline;
+      changed.entry.crc32 = 44;
+      const result = reconcileScreen(workspace, {
+        ...operation,
+        status: "failed",
+        oledConflict: { current: [changed] },
+      });
+      expect(result.screenDrafts["device-a"].slots["9"].dirty).toBe(true);
+      expect(result.screenTasks[0].receipts).toHaveLength(0);
+    }
   });
 });

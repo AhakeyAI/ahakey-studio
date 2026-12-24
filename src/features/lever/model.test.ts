@@ -15,7 +15,7 @@ const original = [
   { bindType: 1, action: [] },
 ];
 describe("native lever drafts", () => {
-  it("customizing one side disables only an untouched peer", () => {
+  it("validates both lever positions and commits only matching draft revisions", () => {
     let w = beginDraft(emptyWorkspace(), "a", original);
     w = changePosition(w, "a", 0, { bindType: 3, action: [0x73, 1, 4] });
     expect(w.leverDrafts.a.positions[1].bindType).toBe(2);
@@ -30,8 +30,7 @@ describe("native lever drafts", () => {
         { bindType: 2, action: [] },
       ]),
     ).toBe(w);
-  });
-  it("validates native macro pairs and the shared 52-byte budget", () => {
+
     const macro = encodeAction({
       type: "macro",
       steps: Array.from({ length: 25 }, () => ({ type: "noOp" })),
@@ -59,55 +58,55 @@ describe("native lever drafts", () => {
     expect(encodeAction(decodeAction([0x74, 4, 1, 4, 2, 4])!)).toEqual([
       0x74, 4, 1, 4, 2, 4,
     ]);
-  });
-  it("only a verified receipt for the same draft revision clears changes", () => {
-    let w = beginDraft(emptyWorkspace(), "a", original);
-    w = changePosition(w, "a", 0, { bindType: 2, action: [] });
-    const request = {
-      operationId: "op",
-      deviceId: "a",
-      connectionId: "connection",
-      baseline: original,
-      positions: w.leverDrafts.a.positions,
-    };
-    w = {
-      ...w,
-      leverTasks: [
-        {
-          request,
-          revision: w.leverDrafts.a.revision,
-          status: "running",
-          message: null,
-          reconciled: false,
-          createdAt: "now",
-        },
-      ],
-    };
-    const op: Operation = {
-      operationId: "op",
-      deviceId: "a",
-      status: "completed",
-      progress: 1,
-      effect: "complete",
-      errorCode: null,
-    };
-    expect(reconcileLever(w, op).leverDrafts.a.dirty).toBe(true);
-    op.leverReceipt = {
-      connectionId: "connection",
-      positions: request.positions,
-      wrote: true,
-    };
-    expect(reconcileLever(w, op).leverDrafts.a.dirty).toBe(false);
-    expect(reconcileLever(w, op).leverTasks[0].wrote).toBe(true);
-    const edited = changePosition(w, "a", 1, { bindType: 0, action: [] });
-    expect(reconcileLever(edited, op).leverDrafts.a.dirty).toBe(true);
-    op.leverReceipt.connectionId = "other";
-    expect(reconcileLever(w, op).leverDrafts.a.dirty).toBe(true);
-  });
-  it("maps recorded physical key codes", () => {
+
     expect(hidCode("KeyK")).toBe(14);
     expect(hidCode("F18")).toBe(109);
     expect(hidCode("ArrowLeft")).toBe(80);
     expect(hidCode("Unidentified")).toBeNull();
+
+    {
+      let w = beginDraft(emptyWorkspace(), "a", original);
+      w = changePosition(w, "a", 0, { bindType: 2, action: [] });
+      const request = {
+        operationId: "op",
+        deviceId: "a",
+        connectionId: "connection",
+        baseline: original,
+        positions: w.leverDrafts.a.positions,
+      };
+      w = {
+        ...w,
+        leverTasks: [
+          {
+            request,
+            revision: w.leverDrafts.a.revision,
+            status: "running",
+            message: null,
+            reconciled: false,
+            createdAt: "now",
+          },
+        ],
+      };
+      const op: Operation = {
+        operationId: "op",
+        deviceId: "a",
+        status: "completed",
+        progress: 1,
+        effect: "complete",
+        errorCode: null,
+      };
+      expect(reconcileLever(w, op).leverDrafts.a.dirty).toBe(true);
+      op.leverReceipt = {
+        connectionId: "connection",
+        positions: request.positions,
+        wrote: true,
+      };
+      expect(reconcileLever(w, op).leverDrafts.a.dirty).toBe(false);
+      expect(reconcileLever(w, op).leverTasks[0].wrote).toBe(true);
+      const edited = changePosition(w, "a", 1, { bindType: 0, action: [] });
+      expect(reconcileLever(edited, op).leverDrafts.a.dirty).toBe(true);
+      op.leverReceipt.connectionId = "other";
+      expect(reconcileLever(w, op).leverDrafts.a.dirty).toBe(true);
+    }
   });
 });

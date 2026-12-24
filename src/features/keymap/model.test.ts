@@ -67,7 +67,7 @@ function pending() {
   return retainTask(draft, task);
 }
 describe("keymap revisions and durable task identity", () => {
-  it("submits the selected key and preserves other key, mode and device drafts", () => {
+  it("scopes writes to valid selected keys and leaves unobserved keys unknown", () => {
     let state = editAction(emptyWorkspace(), "x1-test", 0, 0, shortcut(5));
     state = editAction(state, "x1-test", 0, 1, shortcut(6));
     state = editAction(state, "x1-test", 1, 1, shortcut(7));
@@ -89,122 +89,24 @@ describe("keymap revisions and durable task identity", () => {
     expect(next.devices["x1-test"].keys["0:0"].dirty).toBe(true);
     expect(next.devices["x1-test"].keys["1:1"].dirty).toBe(true);
     expect(next.devices["other-device"].keys["0:1"].dirty).toBe(true);
-  });
-  it("does not submit another dirty key when the selected key is clean", () => {
-    const state = editAction(emptyWorkspace(), "x1-test", 0, 0, shortcut(5));
-    expect(() => prepareTask(state, document, 0, "task-a", "now", 1)).toThrow();
-  });
-  it("keeps unobserved keys unknown when syncing a partial read", () => {
-    const next = refreshDevice(emptyWorkspace(), document, "now");
-    expect(next.devices["x1-test"].keys[keyId(0, 0)].action).toEqual(
-      shortcut(4),
-    );
-    expect(next.devices["x1-test"].keys[keyId(0, 1)].action).toBeNull();
-    expect(next.devices["x1-test"].keys[keyId(3, 3)].action).toBeNull();
-    expect(observedAction(document, 0, 1)).toBeNull();
-  });
-  it("freezes only changed keys and does not mutate the request when editing continues", () => {
-    const frozen = pending();
-    const edited = editAction(frozen, "x1-test", 0, 0, shortcut(6));
-    expect(edited.tasks[0].request.keys).toMatchObject([
-      { index: 0, action: shortcut(5) },
-    ]);
-    expect(edited.tasks[0].request.baseToken).toBe("base-a");
-    expect(Object.keys(edited.tasks[0].request)).not.toContain(
-      "brightnessPercent",
-    );
-  });
-  it("keeps newer edits dirty when the old operation completes", () => {
-    const edited = editAction(pending(), "x1-test", 0, 0, shortcut(6));
-    const next = reconcileTask(edited, completed);
-    expect(next.devices["x1-test"].keys["0:0"]).toMatchObject({
-      action: shortcut(6),
-      dirty: true,
-    });
-    expect(next.tasks[0].reconciled).toBe(true);
-  });
-  it("also preserves a new revision changed back to the submitted value", () => {
-    const edited = editAction(
-      editAction(pending(), "x1-test", 0, 0, shortcut(6)),
-      "x1-test",
-      0,
-      0,
-      shortcut(5),
-    );
-    expect(
-      reconcileTask(edited, completed).devices["x1-test"].keys["0:0"].dirty,
-    ).toBe(true);
-  });
-  it("clears exactly the submitted revision and ignores a late accepted response", () => {
-    const next = reconcileTask(pending(), completed);
-    expect(next.devices["x1-test"].keys["0:0"].dirty).toBe(false);
-    expect(markTask(next, "task-a", "accepted")).toBe(next);
-    expect(reconcileTask(next, completed)).toBe(next);
-  });
-  it("never clears drafts on failed or unknown completion", () => {
-    expect(
-      reconcileTask(pending(), {
-        ...completed,
-        status: "failed",
-        effect: "unknown",
-        errorCode: "RUNTIME_RESTARTED",
-      }).devices["x1-test"].keys["0:0"].dirty,
-    ).toBe(true);
-    expect(
-      reconcileTask(pending(), { ...completed, effect: "unknown" }).devices[
-        "x1-test"
-      ].keys["0:0"].dirty,
-    ).toBe(true);
-  });
-  it("refreshes clean keys while retaining dirty revisions and pending requests", () => {
-    const before = pending();
-    const next = refreshDevice(before, document, "now");
-    expect(next.devices["x1-test"].keys["0:0"]).toEqual(
-      before.devices["x1-test"].keys["0:0"],
-    );
-    expect(next.tasks).toBe(before.tasks);
-    expect(next.devices["x1-test"].keys["0:1"].action).toBeNull();
-    expect(refreshDevice(next, document, "later")).toBe(next);
-    const acknowledged = reconcileTask(next, completed);
-    const refreshed = refreshDevice(acknowledged, document, "later");
-    expect(refreshed.devices["x1-test"].keys["0:0"]).toMatchObject({
-      action: shortcut(4),
-      dirty: false,
-    });
-  });
-  it("keeps the last displayed baseline while a hardware read is in progress", () => {
-    const before = refreshDevice(emptyWorkspace(), document, "now");
-    const reading: ConfigurationDocument = {
-      ...document,
-      readback: undefined,
-      read: { status: "reading", attempt: 1, maxAttempts: 3, errorCode: null },
-    };
-    expect(refreshDevice(before, reading, "later")).toBe(before);
-  });
-  it("can still restore a draft saved by an older Studio version", () => {
-    const before = editAction(emptyWorkspace(), "x1-test", 0, 0, shortcut(6));
-    const synced = refreshDevice(emptyWorkspace(), document, "now");
-    synced.devices["x1-test"].history = [
-      { savedAt: "before", keys: before.devices["x1-test"].keys },
-    ];
-    const restored = restoreDraft(synced, "x1-test");
-    expect(restored.devices["x1-test"].keys["0:0"]).toMatchObject({
-      action: shortcut(6),
-      dirty: true,
-    });
-    expect(restored.tasks).toEqual([]);
-  });
-  it("recovers a pending operation after serializing and reopening the workspace", () => {
-    const reloaded = JSON.parse(JSON.stringify(pending()));
-    const recovered = reconcileTask(reloaded, completed);
-    expect(recovered.tasks[0].request.operationId).toBe("task-a");
-    expect(recovered.devices["x1-test"].keys["0:0"].dirty).toBe(false);
-    expect(
-      reconcileTask(pending(), { ...completed, deviceId: "another-device" })
-        .tasks[0].reconciled,
-    ).toBe(false);
-  });
-  it("validates macro limits without rounding or truncating the user's steps", () => {
+
+    {
+      const state = editAction(emptyWorkspace(), "x1-test", 0, 0, shortcut(5));
+      expect(() =>
+        prepareTask(state, document, 0, "task-a", "now", 1),
+      ).toThrow();
+    }
+
+    {
+      const next = refreshDevice(emptyWorkspace(), document, "now");
+      expect(next.devices["x1-test"].keys[keyId(0, 0)].action).toEqual(
+        shortcut(4),
+      );
+      expect(next.devices["x1-test"].keys[keyId(0, 1)].action).toBeNull();
+      expect(next.devices["x1-test"].keys[keyId(3, 3)].action).toBeNull();
+      expect(observedAction(document, 0, 1)).toBeNull();
+    }
+
     expect(
       validateAction({
         type: "macro",
@@ -225,5 +127,101 @@ describe("keymap revisions and durable task identity", () => {
     ).not.toBeNull();
     expect(validateAction(shortcut(256))).not.toBeNull();
     expect(validateAction(shortcut(0))).toBeNull();
+  });
+
+  it("reconciles only the committed revision and ignores late or failed responses", () => {
+    const frozen = pending();
+    const edited = editAction(frozen, "x1-test", 0, 0, shortcut(6));
+    expect(edited.tasks[0].request.keys).toMatchObject([
+      { index: 0, action: shortcut(5) },
+    ]);
+    expect(edited.tasks[0].request.baseToken).toBe("base-a");
+    expect(Object.keys(edited.tasks[0].request)).not.toContain(
+      "brightnessPercent",
+    );
+    const next = reconcileTask(edited, completed);
+    expect(next.devices["x1-test"].keys["0:0"]).toMatchObject({
+      action: shortcut(6),
+      dirty: true,
+    });
+    expect(next.tasks[0].reconciled).toBe(true);
+    const reverted = editAction(edited, "x1-test", 0, 0, shortcut(5));
+    expect(
+      reconcileTask(reverted, completed).devices["x1-test"].keys["0:0"].dirty,
+    ).toBe(true);
+
+    const confirmed = reconcileTask(frozen, completed);
+    expect(confirmed.devices["x1-test"].keys["0:0"].dirty).toBe(false);
+    expect(markTask(confirmed, "task-a", "accepted")).toBe(confirmed);
+    expect(reconcileTask(confirmed, completed)).toBe(confirmed);
+
+    expect(
+      reconcileTask(frozen, {
+        ...completed,
+        status: "failed",
+        effect: "unknown",
+        errorCode: "RUNTIME_RESTARTED",
+      }).devices["x1-test"].keys["0:0"].dirty,
+    ).toBe(true);
+    expect(
+      reconcileTask(frozen, { ...completed, effect: "unknown" }).devices[
+        "x1-test"
+      ].keys["0:0"].dirty,
+    ).toBe(true);
+  });
+
+  it("preserves drafts and pending operations across refresh and reload", () => {
+    const before = pending();
+    const next = refreshDevice(before, document, "now");
+    expect(next.devices["x1-test"].keys["0:0"]).toEqual(
+      before.devices["x1-test"].keys["0:0"],
+    );
+    expect(next.tasks).toBe(before.tasks);
+    expect(next.devices["x1-test"].keys["0:1"].action).toBeNull();
+    expect(refreshDevice(next, document, "later")).toBe(next);
+    const acknowledged = reconcileTask(next, completed);
+    const refreshed = refreshDevice(acknowledged, document, "later");
+    expect(refreshed.devices["x1-test"].keys["0:0"]).toMatchObject({
+      action: shortcut(4),
+      dirty: false,
+    });
+
+    {
+      const before = refreshDevice(emptyWorkspace(), document, "now");
+      const reading: ConfigurationDocument = {
+        ...document,
+        readback: undefined,
+        read: {
+          status: "reading",
+          attempt: 1,
+          maxAttempts: 3,
+          errorCode: null,
+        },
+      };
+      expect(refreshDevice(before, reading, "later")).toBe(before);
+    }
+
+    {
+      const before = editAction(emptyWorkspace(), "x1-test", 0, 0, shortcut(6));
+      const synced = refreshDevice(emptyWorkspace(), document, "now");
+      synced.devices["x1-test"].history = [
+        { savedAt: "before", keys: before.devices["x1-test"].keys },
+      ];
+      const restored = restoreDraft(synced, "x1-test");
+      expect(restored.devices["x1-test"].keys["0:0"]).toMatchObject({
+        action: shortcut(6),
+        dirty: true,
+      });
+      expect(restored.tasks).toEqual([]);
+    }
+
+    const reloaded = JSON.parse(JSON.stringify(pending()));
+    const recovered = reconcileTask(reloaded, completed);
+    expect(recovered.tasks[0].request.operationId).toBe("task-a");
+    expect(recovered.devices["x1-test"].keys["0:0"].dirty).toBe(false);
+    expect(
+      reconcileTask(pending(), { ...completed, deviceId: "another-device" })
+        .tasks[0].reconciled,
+    ).toBe(false);
   });
 });

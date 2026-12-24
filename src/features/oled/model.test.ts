@@ -25,8 +25,14 @@ const task: OledTask = {
   message: null,
 };
 describe("OLED task recovery", () => {
-  it("retains resource and original request through pause and reload", () => {
+  it("recovers paused uploads and ignores stale acknowledgements after state changes", () => {
     const workspace = { ...emptyWorkspace(), oledTasks: [task] };
+
+    for (const status of ["running", "paused", "failed"]) {
+      const current = { ...workspace, oledTasks: [{ ...task, status }] };
+      expect(markOled(current, "oled-a", "accepted"), status).toBe(current);
+    }
+
     const paused = reconcileOled(workspace, {
       operationId: "oled-a",
       deviceId: "mock-x1",
@@ -39,19 +45,7 @@ describe("OLED task recovery", () => {
     expect(reloaded.oledTasks[0].request).toEqual(task.request);
     expect(reloaded.oledTasks[0].resource).toEqual(task.resource);
     expect(unsettledOled(reloaded.oledTasks[0])).toBe(false);
-  });
-  it.each(["running", "paused", "failed"])(
-    "ignores a late upload acknowledgement after %s",
-    (status) => {
-      const workspace = {
-        ...emptyWorkspace(),
-        oledTasks: [{ ...task, status }],
-      };
-      expect(markOled(workspace, "oled-a", "accepted")).toBe(workspace);
-    },
-  );
-  it("does not downgrade a completed operation after a late response", () => {
-    const workspace = { ...emptyWorkspace(), oledTasks: [task] };
+
     const complete = reconcileOled(workspace, {
       operationId: "oled-a",
       deviceId: "mock-x1",
