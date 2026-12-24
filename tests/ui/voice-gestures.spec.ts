@@ -1,3 +1,4 @@
+import { clearWorkspace } from "./support/workspace";
 import { test, expect, type Page } from "@playwright/test";
 import type { ClientView, VoiceView } from "../../src/runtime/types";
 import { installRuntime } from "./support/runtime-fixture";
@@ -104,107 +105,114 @@ async function setup(page: Page, legacy = false) {
     },
     { legacy },
   );
+  await openVoice(page);
+}
+async function openVoice(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: /^语音输入/ }).click();
   await expect(page.getByLabel("录音方式")).toBeVisible();
 }
-test("native combined gestures save a threshold and exact keyboard/input identities", async ({
+test("Gesture settings validate threshold, input ownership and recording state", async ({
   page,
 }) => {
-  await setup(page);
-  await expect(page.getByLabel("录音方式")).toHaveValue("combined");
-  await page.getByLabel("长按判定时间（毫秒）").fill("650");
-  await page.getByLabel("输入设备", { exact: true }).selectOption("hid-b");
-  await page.getByRole("button", { name: "保存录音设置" }).click();
-  const requests = await page.evaluate(
-    () => (window as unknown as { voiceTest: VoiceHarness }).voiceTest.requests,
-  );
-  expect(requests).toMatchObject([
-    {
-      method: "voice.configure",
-      params: {
-        trigger: "combined",
-        longPressThresholdMs: 650,
-        inputDeviceId: "hid-b",
-        deviceId: "mock-x1",
+  await test.step("native combined gestures save a threshold and exact keyboard/input identities", async () => {
+    await setup(page);
+    await expect(page.getByLabel("录音方式")).toHaveValue("combined");
+    await page.getByLabel("长按判定时间（毫秒）").fill("650");
+    await page.getByLabel("输入设备", { exact: true }).selectOption("hid-b");
+    await page.getByRole("button", { name: "保存录音设置" }).click();
+    const requests = await page.evaluate(
+      () =>
+        (window as unknown as { voiceTest: VoiceHarness }).voiceTest.requests,
+    );
+    expect(requests).toMatchObject([
+      {
+        method: "voice.configure",
+        params: {
+          trigger: "combined",
+          longPressThresholdMs: 650,
+          inputDeviceId: "hid-b",
+          deviceId: "mock-x1",
+        },
       },
-    },
-  ]);
-  await page.getByLabel("录音方式").scrollIntoViewIfNeeded();
-  await auditLayout(page, "voice-combined-gestures");
+    ]);
+    await page.getByLabel("录音方式").scrollIntoViewIfNeeded();
+    await auditLayout(page, "voice-combined-gestures");
+  });
+
+  await test.step("pending gestures lock settings while a finishing session allows the next recording", async () => {
+    await clearWorkspace(page);
+    await openVoice(page);
+    await page.evaluate(() =>
+      (window as unknown as { voiceTest: VoiceHarness }).voiceTest.update({
+        pressPending: true,
+      }),
+    );
+    await expect(
+      page.getByText("语音键已按下，正在判断短按或长按…"),
+    ).toBeVisible();
+    await expect(page.getByLabel("录音方式")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "开始试录" })).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "保存录音设置" }),
+    ).toBeDisabled();
+    await page.evaluate(() =>
+      (window as unknown as { voiceTest: VoiceHarness }).voiceTest.update({
+        pressPending: false,
+        gesture: "longPress",
+        status: "recording",
+        sessionId: "voice-a",
+      }),
+    );
+    await expect(
+      page.getByText("长按录音，松开结束", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("长按判定时间（毫秒）")).toBeDisabled();
+    await page.evaluate(() =>
+      (window as unknown as { voiceTest: VoiceHarness }).voiceTest.update({
+        status: "finalizing",
+      }),
+    );
+    await expect(page.getByLabel("录音方式")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "开始试录" })).toBeEnabled();
+    await expect(
+      page.getByRole("button", { name: "结束录音", exact: true }),
+    ).toBeDisabled();
+  });
+
+  await test.step("invalid thresholds cannot be saved and a missing bound keyboard stays explicit", async () => {
+    await clearWorkspace(page);
+    await openVoice(page);
+    await page.getByLabel("长按判定时间（毫秒）").fill("199");
+    await expect(
+      page.getByRole("button", { name: "保存录音设置" }),
+    ).toBeDisabled();
+    await page.getByLabel("长按判定时间（毫秒）").fill("2000");
+    await expect(
+      page.getByRole("button", { name: "保存录音设置" }),
+    ).toBeEnabled();
+    await page.evaluate(() =>
+      (window as unknown as { voiceTest: VoiceHarness }).voiceTest.update({
+        routeReady: false,
+        preferences: {
+          enabled: true,
+          inputDeviceId: "hid-a",
+          deviceId: "mock-x1",
+          trigger: "combined",
+          longPressThresholdMs: 500,
+          locale: "zh-CN",
+          autoInsert: false,
+          onDeviceOnly: false,
+        },
+      }),
+    );
+    await expect(
+      page.getByText("等待关联键盘连接并读取当前模式，Voice 键暂未就绪。"),
+    ).toBeVisible();
+    await expect(page.getByLabel("语音关联键盘")).toHaveValue("mock-x1");
+  });
 });
-test("pending gestures lock settings while a finishing session allows the next recording", async ({
-  page,
-}) => {
-  await setup(page);
-  await page.evaluate(() =>
-    (window as unknown as { voiceTest: VoiceHarness }).voiceTest.update({
-      pressPending: true,
-    }),
-  );
-  await expect(
-    page.getByText("语音键已按下，正在判断短按或长按…"),
-  ).toBeVisible();
-  await expect(page.getByLabel("录音方式")).toBeDisabled();
-  await expect(page.getByRole("button", { name: "开始试录" })).toBeDisabled();
-  await expect(
-    page.getByRole("button", { name: "保存录音设置" }),
-  ).toBeDisabled();
-  await page.evaluate(() =>
-    (window as unknown as { voiceTest: VoiceHarness }).voiceTest.update({
-      pressPending: false,
-      gesture: "longPress",
-      status: "recording",
-      sessionId: "voice-a",
-    }),
-  );
-  await expect(
-    page.getByText("长按录音，松开结束", { exact: true }),
-  ).toBeVisible();
-  await expect(page.getByLabel("长按判定时间（毫秒）")).toBeDisabled();
-  await page.evaluate(() =>
-    (window as unknown as { voiceTest: VoiceHarness }).voiceTest.update({
-      status: "finalizing",
-    }),
-  );
-  await expect(page.getByLabel("录音方式")).toBeDisabled();
-  await expect(page.getByRole("button", { name: "开始试录" })).toBeEnabled();
-  await expect(
-    page.getByRole("button", { name: "结束录音", exact: true }),
-  ).toBeDisabled();
-});
-test("invalid thresholds cannot be saved and a missing bound keyboard stays explicit", async ({
-  page,
-}) => {
-  await setup(page);
-  await page.getByLabel("长按判定时间（毫秒）").fill("199");
-  await expect(
-    page.getByRole("button", { name: "保存录音设置" }),
-  ).toBeDisabled();
-  await page.getByLabel("长按判定时间（毫秒）").fill("2000");
-  await expect(
-    page.getByRole("button", { name: "保存录音设置" }),
-  ).toBeEnabled();
-  await page.evaluate(() =>
-    (window as unknown as { voiceTest: VoiceHarness }).voiceTest.update({
-      routeReady: false,
-      preferences: {
-        enabled: true,
-        inputDeviceId: "hid-a",
-        deviceId: "mock-x1",
-        trigger: "combined",
-        longPressThresholdMs: 500,
-        locale: "zh-CN",
-        autoInsert: false,
-        onDeviceOnly: false,
-      },
-    }),
-  );
-  await expect(
-    page.getByText("等待关联键盘连接并读取当前模式，Voice 键暂未就绪。"),
-  ).toBeVisible();
-  await expect(page.getByLabel("语音关联键盘")).toHaveValue("mock-x1");
-});
+
 test("older Runtime retains hold and toggle without advertising unsupported settings", async ({
   page,
 }) => {

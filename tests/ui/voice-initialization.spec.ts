@@ -1,3 +1,4 @@
+import { clearWorkspace } from "./support/workspace";
 import { capture } from "./support/visual-audit";
 import { test, expect, type Page } from "@playwright/test";
 import {
@@ -163,6 +164,9 @@ async function install(page: Page) {
       return invoke(name, args);
     };
   });
+  return openInitialization(page);
+}
+async function openInitialization(page: Page) {
   await page.reload();
   await page.getByRole("button", { name: /^语音输入/ }).click();
   await page.getByLabel("配置语音的键盘").selectOption("mock-x1");
@@ -170,8 +174,7 @@ async function install(page: Page) {
   await panel.locator("summary").click();
   return panel;
 }
-async function proposal(page: Page) {
-  const panel = await install(page);
+async function proposal(panel: import("@playwright/test").Locator) {
   await panel
     .getByRole("button", { name: "读取初始化方案", exact: true })
     .click();
@@ -179,144 +182,124 @@ async function proposal(page: Page) {
   return panel;
 }
 
-test("four original actions require explicit confirmation; publication locks voice controls", async ({
+test("Initialization confirms original actions and recovers only matching plans", async ({
   page,
 }) => {
-  const panel = await proposal(page);
-  await expect(panel.getByText("F18", { exact: true })).toBeVisible();
-  await expect(panel.getByText("F19", { exact: true })).toBeVisible();
-  await expect(
-    panel.getByRole("button", { name: "写入键盘", exact: true }),
-  ).toBeDisabled();
-  await panel.getByRole("checkbox").check();
-  await capture(page, "design-voice-initialization", true);
-  await panel.getByRole("button", { name: "写入键盘", exact: true }).click();
-  await expect(panel.getByText(/正在建立并核对/)).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "读取四模式语音方案", exact: true }),
-  ).toBeDisabled();
-  await expect(
-    page.getByLabel("启用 Voice 键录音", { exact: true }),
-  ).toBeDisabled();
-  await page.evaluate(() =>
-    (
-      window as unknown as { initialization: InitializationHarness }
-    ).initialization.complete(),
-  );
-  await expect(panel.getByText(/四模式语音记录已读回确认/)).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "读取四模式语音方案", exact: true }),
-  ).toBeEnabled();
-  const requests = await page.evaluate(
-    () =>
-      (window as unknown as { initialization: InitializationHarness })
-        .initialization.requests,
-  );
-  expect(requests.filter((r) => r.action === "initialize")).toHaveLength(1);
-  expect(requests.at(-1).request.confirmed).toBe(true);
-  expect(
-    requests.at(-1).request.baseline.modes.map((m: any) => m.action.keyCode),
-  ).toEqual([109, 110, 111, 112]);
-});
-
-test("lost replies survive reload and reconnect; recovery only reads the four records", async ({
-  page,
-}) => {
-  let panel = await proposal(page);
-  await page.evaluate(() => {
-    (
-      window as unknown as { initialization: InitializationHarness }
-    ).initialization.fault = "lost";
-  });
-  await panel.getByRole("checkbox").check();
-  await panel.getByRole("button", { name: "写入键盘", exact: true }).click();
-  await expect(panel.getByText(/本次写入不会自动重发/)).toBeVisible();
-  await expect(
-    panel.getByRole("button", { name: "读取初始化方案", exact: true }),
-  ).toBeDisabled();
-  await page.reload();
-  await page.getByRole("button", { name: /^语音输入/ }).click();
-  await page.getByLabel("配置语音的键盘").selectOption("mock-x1");
-  panel = page.locator(".voice-initialization");
-  await expect(
-    panel.getByRole("button", { name: "只读核对四模式" }),
-  ).toBeVisible();
-  await page.evaluate(() =>
-    (window as unknown as { voiceSetup: SetupHarness }).voiceSetup.reconnect(
-      "connection-b",
-    ),
-  );
-  await panel.getByRole("button", { name: "只读核对四模式" }).click();
-  await expect(panel.getByText(/四模式语音记录已读回确认/)).toBeVisible();
-  expect(
-    await page.evaluate(() => sessionStorage.getItem("initialization-writes")),
-  ).toBe("1");
-  const requests = await page.evaluate(
-    () =>
-      (window as unknown as { initialization: InitializationHarness })
-        .initialization.requests,
-  );
-  expect(requests).toEqual([
-    expect.objectContaining({ action: "verify", connectionId: "connection-b" }),
-  ]);
-});
-
-test("a late plan from a replaced connection cannot enable initialization", async ({
-  page,
-}) => {
-  const panel = await install(page);
-  await page.evaluate(() => {
-    (
-      window as unknown as { initialization: InitializationHarness }
-    ).initialization.hold = true;
-  });
-  await panel
-    .getByRole("button", { name: "读取初始化方案", exact: true })
-    .click();
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (window as unknown as { initialization: InitializationHarness })
-            .initialization.requests.length,
-      ),
-    )
-    .toBe(1);
-  await page.evaluate(() => {
-    (window as unknown as { voiceSetup: SetupHarness }).voiceSetup.reconnect(
-      "connection-new",
-    );
-    (
-      window as unknown as { initialization: InitializationHarness }
-    ).initialization.release();
-  });
-  await expect(
-    panel.getByRole("button", { name: "读取初始化方案", exact: true }),
-  ).toBeEnabled();
-  await expect(panel.getByRole("checkbox")).toHaveCount(0);
-  expect(
-    await page.evaluate(() => sessionStorage.getItem("initialization-writes")),
-  ).toBeNull();
-});
-
-for (const [code, text] of [
-  ["VOICE_INITIALIZATION_NOT_NEEDED", "键盘已有分模式语音记录"],
-  ["VOICE_RESTORE_UNFINISHED", "键盘有尚未完成的恢复"],
-  ["VOICE_SOURCE_UNAVAILABLE", "部分模式的原有动作尚未完整读到"],
-])
-  test(`ineligible firmware shows ${code} without exposing a write`, async ({
-    page,
-  }) => {
-    const panel = await install(page);
-    await page.evaluate((code) => {
+  await test.step("four original actions require explicit confirmation; publication locks voice controls", async () => {
+    const panel = await proposal(await install(page));
+    await expect(panel.getByText("F18", { exact: true })).toBeVisible();
+    await expect(panel.getByText("F19", { exact: true })).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "写入键盘", exact: true }),
+    ).toBeDisabled();
+    await panel.getByRole("checkbox").check();
+    await capture(page, "design-voice-initialization", true);
+    await panel.getByRole("button", { name: "写入键盘", exact: true }).click();
+    await expect(panel.getByText(/正在建立并核对/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "读取四模式语音方案", exact: true }),
+    ).toBeDisabled();
+    await expect(
+      page.getByLabel("启用 Voice 键录音", { exact: true }),
+    ).toBeDisabled();
+    await page.evaluate(() =>
       (
         window as unknown as { initialization: InitializationHarness }
-      ).initialization.fault = code;
-    }, code);
+      ).initialization.complete(),
+    );
+    await expect(panel.getByText(/四模式语音记录已读回确认/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "读取四模式语音方案", exact: true }),
+    ).toBeEnabled();
+    const requests = await page.evaluate(
+      () =>
+        (window as unknown as { initialization: InitializationHarness })
+          .initialization.requests,
+    );
+    expect(requests.filter((r) => r.action === "initialize")).toHaveLength(1);
+    expect(requests.at(-1).request.confirmed).toBe(true);
+    expect(
+      requests.at(-1).request.baseline.modes.map((m: any) => m.action.keyCode),
+    ).toEqual([109, 110, 111, 112]);
+  });
+
+  await test.step("lost replies survive reload and reconnect; recovery only reads the four records", async () => {
+    await clearWorkspace(page);
+    let panel = await proposal(await openInitialization(page));
+    await page.evaluate(() => {
+      (
+        window as unknown as { initialization: InitializationHarness }
+      ).initialization.fault = "lost";
+    });
+    await panel.getByRole("checkbox").check();
+    await panel.getByRole("button", { name: "写入键盘", exact: true }).click();
+    await expect(panel.getByText(/本次写入不会自动重发/)).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "读取初始化方案", exact: true }),
+    ).toBeDisabled();
+    await page.reload();
+    await page.getByRole("button", { name: /^语音输入/ }).click();
+    await page.getByLabel("配置语音的键盘").selectOption("mock-x1");
+    panel = page.locator(".voice-initialization");
+    await expect(
+      panel.getByRole("button", { name: "只读核对四模式" }),
+    ).toBeVisible();
+    await page.evaluate(() =>
+      (window as unknown as { voiceSetup: SetupHarness }).voiceSetup.reconnect(
+        "connection-b",
+      ),
+    );
+    await panel.getByRole("button", { name: "只读核对四模式" }).click();
+    await expect(panel.getByText(/四模式语音记录已读回确认/)).toBeVisible();
+    expect(
+      await page.evaluate(() =>
+        sessionStorage.getItem("initialization-writes"),
+      ),
+    ).toBe("1");
+    const requests = await page.evaluate(
+      () =>
+        (window as unknown as { initialization: InitializationHarness })
+          .initialization.requests,
+    );
+    expect(requests).toEqual([
+      expect.objectContaining({
+        action: "verify",
+        connectionId: "connection-b",
+      }),
+    ]);
+  });
+
+  await test.step("a late plan from a replaced connection cannot enable initialization", async () => {
+    await clearWorkspace(page);
+    const panel = await openInitialization(page);
+    await page.evaluate(() => {
+      (
+        window as unknown as { initialization: InitializationHarness }
+      ).initialization.hold = true;
+    });
     await panel
       .getByRole("button", { name: "读取初始化方案", exact: true })
       .click();
-    await expect(panel.getByRole("alert")).toContainText(text);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { initialization: InitializationHarness })
+              .initialization.requests.length,
+        ),
+      )
+      .toBe(1);
+    await page.evaluate(() => {
+      (window as unknown as { voiceSetup: SetupHarness }).voiceSetup.reconnect(
+        "connection-new",
+      );
+      (
+        window as unknown as { initialization: InitializationHarness }
+      ).initialization.release();
+    });
+    await expect(
+      panel.getByRole("button", { name: "读取初始化方案", exact: true }),
+    ).toBeEnabled();
     await expect(panel.getByRole("checkbox")).toHaveCount(0);
     expect(
       await page.evaluate(() =>
@@ -324,3 +307,30 @@ for (const [code, text] of [
       ),
     ).toBeNull();
   });
+
+  await clearWorkspace(page);
+  const panel = await openInitialization(page);
+  for (const [code, text] of [
+    ["VOICE_INITIALIZATION_NOT_NEEDED", "键盘已有分模式语音记录"],
+    ["VOICE_RESTORE_UNFINISHED", "键盘有尚未完成的恢复"],
+    ["VOICE_SOURCE_UNAVAILABLE", "部分模式的原有动作尚未完整读到"],
+  ]) {
+    await test.step(code, async () => {
+      await page.evaluate((code) => {
+        (
+          window as unknown as { initialization: InitializationHarness }
+        ).initialization.fault = code;
+      }, code);
+      await panel
+        .getByRole("button", { name: "读取初始化方案", exact: true })
+        .click();
+      await expect(panel.getByRole("alert")).toContainText(text);
+      await expect(panel.getByRole("checkbox")).toHaveCount(0);
+      expect(
+        await page.evaluate(() =>
+          sessionStorage.getItem("initialization-writes"),
+        ),
+      ).toBeNull();
+    });
+  }
+});

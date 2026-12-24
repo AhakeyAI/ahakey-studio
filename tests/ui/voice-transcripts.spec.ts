@@ -1,3 +1,4 @@
+import { clearWorkspace } from "./support/workspace";
 import { capture } from "./support/visual-audit";
 import { test, expect, type Page } from "@playwright/test";
 import { installRuntime } from "./support/runtime-fixture";
@@ -100,6 +101,9 @@ async function setup(page: Page) {
       return original(name, args);
     };
   });
+  await openVoice(page);
+}
+async function openVoice(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: /^语音输入/ }).click();
   await expect(
@@ -108,129 +112,138 @@ async function setup(page: Page) {
       .getByRole("region", { name: "保留的转写" }),
   ).toBeVisible();
 }
-test("ambiguous transcript preserves prior words and saves review before copy", async ({
+test("Transcript review and copy keep text until the matching native acknowledgement", async ({
   page,
 }) => {
-  await setup(page);
-  await expect(
-    page
+  await test.step("ambiguous transcript preserves prior words and saves review before copy", async () => {
+    await setup(page);
+    await expect(
+      page
+        .getByRole("dialog", { name: "语音输入" })
+        .getByRole("button", { name: "复制结果", exact: true }),
+    ).toBeDisabled();
+    await page
       .getByRole("dialog", { name: "语音输入" })
-      .getByRole("button", { name: "复制结果", exact: true }),
-  ).toBeDisabled();
-  await page
-    .getByRole("dialog", { name: "语音输入" })
-    .getByRole("button", { name: "核对", exact: true })
-    .click();
-  await expect(
-    page
+      .getByRole("button", { name: "核对", exact: true })
+      .click();
+    await expect(
+      page
+        .getByRole("dialog", { name: "语音输入" })
+        .getByText("第一段停顿前的内容", { exact: true }),
+    ).toBeVisible();
+    await page
       .getByRole("dialog", { name: "语音输入" })
-      .getByText("第一段停顿前的内容", { exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("dialog", { name: "语音输入" })
-    .getByLabel("核对后的文字")
-    .fill("第一段和第二段都完整保留");
-  await page
-    .getByRole("dialog", { name: "语音输入" })
-    .getByRole("button", { name: "复制核对后的文字" })
-    .scrollIntoViewIfNeeded();
-  await capture(page, "design-voice-transcript-review");
-  await page
-    .getByRole("dialog", { name: "语音输入" })
-    .getByRole("button", { name: "复制核对后的文字" })
-    .click();
-  await expect(
-    page
+      .getByLabel("核对后的文字")
+      .fill("第一段和第二段都完整保留");
+    await page
       .getByRole("dialog", { name: "语音输入" })
-      .getByText("待核对的转写", { exact: true }),
-  ).toHaveCount(0);
-  const requests = await page.evaluate(
-    () => (window as any).transcripts.requests,
-  );
-  expect(requests.map((r: any) => r.action)).toEqual(["read", "edit", "copy"]);
-  expect(requests[2]).toMatchObject({ revision: 2, confirmedReview: true });
-});
-test("copy failure retains reviewed text for retry", async ({ page }) => {
-  await setup(page);
-  await page.evaluate(() => {
-    (window as any).transcripts.fail = true;
+      .getByRole("button", { name: "复制核对后的文字" })
+      .scrollIntoViewIfNeeded();
+    await capture(page, "design-voice-transcript-review");
+    await page
+      .getByRole("dialog", { name: "语音输入" })
+      .getByRole("button", { name: "复制核对后的文字" })
+      .click();
+    await expect(
+      page
+        .getByRole("dialog", { name: "语音输入" })
+        .getByText("待核对的转写", { exact: true }),
+    ).toHaveCount(0);
+    const requests = await page.evaluate(
+      () => (window as any).transcripts.requests,
+    );
+    expect(requests.map((r: any) => r.action)).toEqual([
+      "read",
+      "edit",
+      "copy",
+    ]);
+    expect(requests[2]).toMatchObject({ revision: 2, confirmedReview: true });
   });
-  await page
-    .getByRole("dialog", { name: "语音输入" })
-    .getByRole("button", { name: "核对", exact: true })
-    .click();
-  await page
-    .getByRole("dialog", { name: "语音输入" })
-    .getByLabel("核对后的文字")
-    .fill("修正后的内容");
-  await page
-    .getByRole("dialog", { name: "语音输入" })
-    .getByRole("button", { name: "复制核对后的文字" })
-    .click();
-  await expect(
-    page.getByRole("dialog", { name: "语音输入" }).getByRole("alert"),
-  ).toContainText("复制失败，文稿已保留");
-  await expect(
-    page.getByRole("dialog", { name: "语音输入" }).getByLabel("核对后的文字"),
-  ).toHaveValue("修正后的内容");
-  await page.evaluate(() => {
-    (window as any).transcripts.fail = false;
-  });
-  await page
-    .getByRole("dialog", { name: "语音输入" })
-    .getByRole("button", { name: "复制核对后的文字" })
-    .click();
-  await expect(
-    page
-      .getByRole("dialog", { name: "语音输入" })
-      .getByText("待核对的转写", { exact: true }),
-  ).toHaveCount(0);
-});
-test("unconfirmed copy retains the entry until native acknowledgement", async ({
-  page,
-}) => {
-  await setup(page);
-  await page.evaluate(() => {
-    (window as any).transcripts.hold = true;
-  });
-  await page
-    .getByRole("dialog", { name: "语音输入" })
-    .getByRole("button", { name: "展开", exact: true })
-    .click();
-  await page
-    .getByRole("dialog", { name: "语音输入" })
-    .getByRole("button", { name: "复制文稿" })
-    .click();
-  await expect(
-    page
-      .getByRole("dialog", { name: "语音输入" })
-      .getByText("待复制的转写", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page
-      .getByRole("dialog", { name: "语音输入" })
-      .getByRole("button", { name: "处理中…" }),
-  ).toBeDisabled();
-  await page.evaluate(() => (window as any).transcripts.resolve());
-  await expect(
-    page
-      .getByRole("dialog", { name: "语音输入" })
-      .getByText("待复制的转写", { exact: true }),
-  ).toHaveCount(0);
-});
 
-test("Key1 shows retained transcripts only while viewing", async ({ page }) => {
-  await setup(page);
-  await page
-    .getByRole("dialog", { name: "语音输入" })
-    .getByRole("button", { name: "完成", exact: true })
-    .click();
-  const inspector = page.getByRole("complementary", { name: "配置检查器" });
-  await expect(
-    inspector.getByRole("region", { name: "保留的转写" }),
-  ).toBeVisible();
-  await inspector.getByRole("button", { name: "修改", exact: true }).click();
-  await expect(
-    inspector.getByRole("region", { name: "保留的转写" }),
-  ).toHaveCount(0);
+  await test.step("Key1 shows retained transcripts only while viewing", async () => {
+    await clearWorkspace(page);
+    await openVoice(page);
+    await page
+      .getByRole("dialog", { name: "语音输入" })
+      .getByRole("button", { name: "完成", exact: true })
+      .click();
+    const inspector = page.getByRole("complementary", { name: "配置检查器" });
+    await expect(
+      inspector.getByRole("region", { name: "保留的转写" }),
+    ).toBeVisible();
+    await inspector.getByRole("button", { name: "修改", exact: true }).click();
+    await expect(
+      inspector.getByRole("region", { name: "保留的转写" }),
+    ).toHaveCount(0);
+  });
+
+  await test.step("copy failure retains reviewed text for retry", async () => {
+    await clearWorkspace(page);
+    await openVoice(page);
+    await page.evaluate(() => {
+      (window as any).transcripts.fail = true;
+    });
+    await page
+      .getByRole("dialog", { name: "语音输入" })
+      .getByRole("button", { name: "核对", exact: true })
+      .click();
+    await page
+      .getByRole("dialog", { name: "语音输入" })
+      .getByLabel("核对后的文字")
+      .fill("修正后的内容");
+    await page
+      .getByRole("dialog", { name: "语音输入" })
+      .getByRole("button", { name: "复制核对后的文字" })
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "语音输入" }).getByRole("alert"),
+    ).toContainText("复制失败，文稿已保留");
+    await expect(
+      page.getByRole("dialog", { name: "语音输入" }).getByLabel("核对后的文字"),
+    ).toHaveValue("修正后的内容");
+    await page.evaluate(() => {
+      (window as any).transcripts.fail = false;
+    });
+    await page
+      .getByRole("dialog", { name: "语音输入" })
+      .getByRole("button", { name: "复制核对后的文字" })
+      .click();
+    await expect(
+      page
+        .getByRole("dialog", { name: "语音输入" })
+        .getByText("待核对的转写", { exact: true }),
+    ).toHaveCount(0);
+  });
+
+  await test.step("unconfirmed copy retains the entry until native acknowledgement", async () => {
+    await clearWorkspace(page);
+    await openVoice(page);
+    await page.evaluate(() => {
+      (window as any).transcripts.hold = true;
+    });
+    await page
+      .getByRole("dialog", { name: "语音输入" })
+      .getByRole("button", { name: "展开", exact: true })
+      .click();
+    await page
+      .getByRole("dialog", { name: "语音输入" })
+      .getByRole("button", { name: "复制文稿" })
+      .click();
+    await expect(
+      page
+        .getByRole("dialog", { name: "语音输入" })
+        .getByText("待复制的转写", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("dialog", { name: "语音输入" })
+        .getByRole("button", { name: "处理中…" }),
+    ).toBeDisabled();
+    await page.evaluate(() => (window as any).transcripts.resolve());
+    await expect(
+      page
+        .getByRole("dialog", { name: "语音输入" })
+        .getByText("待复制的转写", { exact: true }),
+    ).toHaveCount(0);
+  });
 });

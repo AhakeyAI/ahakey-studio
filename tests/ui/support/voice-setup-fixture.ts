@@ -293,6 +293,9 @@ export async function installVoiceSetup(page: Page, systemOnly = false) {
     },
     { systemOnly },
   );
+  await openVoiceSetup(page);
+}
+export async function openVoiceSetup(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: /^语音输入/ }).click();
   await expect(

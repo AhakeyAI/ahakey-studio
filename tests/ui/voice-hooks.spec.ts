@@ -1,3 +1,4 @@
+import { clearWorkspace } from "./support/workspace";
 import { installWindowLifecycle } from "./support/window-fixture";
 import { auditLayout, capture } from "./support/visual-audit";
 import { test, expect, type Page } from "@playwright/test";
@@ -241,213 +242,230 @@ async function install(page: Page) {
     };
   });
 }
-test("voice recording is explicit, stop targets the original session, and reload restores the result", { tag: "@smoke" }, async ({
-  page,
-}) => {
-  await install(page);
-  await page.setViewportSize({ width: 1280, height: 820 });
-  await page.goto("/");
-  await page.getByRole("button", { name: /^语音输入/ }).click();
-  await expect(page.getByRole("textbox", { name: "语音转写结果" })).toHaveValue(
-    "",
-  );
-  expect(
-    await page.evaluate(() => (window as any).featuresTest.calls),
-  ).toHaveLength(0);
-  await page.getByLabel("输入设备", { exact: true }).selectOption("hid-1");
-  await page.getByLabel("录音方式", { exact: true }).selectOption("toggle");
-  await page.getByLabel("启用 Voice 键录音").check();
-  await page.getByRole("button", { name: "保存录音设置" }).click();
-  expect(
-    await page.evaluate(() => (window as any).featuresTest.calls[0]),
-  ).toMatchObject({
-    method: "voice.configure",
-    params: { enabled: true, inputDeviceId: "hid-1", trigger: "toggle" },
-  });
-  await page.getByRole("button", { name: "开始试录" }).click();
-  await page.getByRole("button", { name: "结束录音" }).click();
-  expect(
-    await page.evaluate(() => (window as any).featuresTest.calls.at(-1)),
-  ).toMatchObject({
-    method: "voice.control",
-    params: { action: "stop", sessionId: "voice-123" },
-  });
-  await page.evaluate(() =>
-    (window as any).featuresTest.final("这是一段转写结果"),
-  );
-  await capture(page, "voice-input");
-  await page.reload();
-  await page.getByRole("button", { name: /^语音输入/ }).click();
-  await expect(page.getByRole("textbox", { name: "语音转写结果" })).toHaveValue(
-    "这是一段转写结果",
-  );
-  await page.getByRole("button", { name: "复制结果", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("已复制");
-  await page.evaluate(() => (window as any).featuresTest.disconnect());
-  await expect(page.getByRole("button", { name: "开始试录" })).toBeDisabled();
-});
-test("removed AI page stays hidden and the physical lever opens its inspector", async ({
-  page,
-}) => {
-  await install(page);
-  await page.goto("/");
-  await expect(
-    page.getByRole("button", { name: "AI 编程联动", exact: true }),
-  ).toHaveCount(0);
-  await page.getByRole("button", { name: /^拨杆/ }).click();
-  await expect(page.getByRole("dialog")).toContainText("设备信息");
-  await expect(page.getByRole("radiogroup", { name: "审批方式" })).toHaveCount(
-    0,
-  );
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "配置拨杆", exact: true }).click();
-  await expect(
-    page.getByRole("complementary", { name: "配置检查器" }),
-  ).toContainText("实体拨杆");
-  expect(
-    await page.evaluate(() => (window as any).featuresTest.calls),
-  ).toHaveLength(0);
-});
+test(
+  "Voice recording, inspector navigation and setup stay usable through reload and scrolling",
+  { tag: "@smoke" },
+  async ({ page }) => {
+    await test.step("voice recording is explicit, stop targets the original session, and reload restores the result", async () => {
+      await install(page);
+      await page.setViewportSize({ width: 1280, height: 820 });
+      await page.goto("/");
+      await page.getByRole("button", { name: /^语音输入/ }).click();
+      await expect(
+        page.getByRole("textbox", { name: "语音转写结果" }),
+      ).toHaveValue("");
+      expect(
+        await page.evaluate(() => (window as any).featuresTest.calls),
+      ).toHaveLength(0);
+      await page.getByLabel("输入设备", { exact: true }).selectOption("hid-1");
+      await page.getByLabel("录音方式", { exact: true }).selectOption("toggle");
+      await page.getByLabel("启用 Voice 键录音").check();
+      await page.getByRole("button", { name: "保存录音设置" }).click();
+      expect(
+        await page.evaluate(() => (window as any).featuresTest.calls[0]),
+      ).toMatchObject({
+        method: "voice.configure",
+        params: { enabled: true, inputDeviceId: "hid-1", trigger: "toggle" },
+      });
+      await page.getByRole("button", { name: "开始试录" }).click();
+      await page.getByRole("button", { name: "结束录音" }).click();
+      expect(
+        await page.evaluate(() => (window as any).featuresTest.calls.at(-1)),
+      ).toMatchObject({
+        method: "voice.control",
+        params: { action: "stop", sessionId: "voice-123" },
+      });
+      await page.evaluate(() =>
+        (window as any).featuresTest.final("这是一段转写结果"),
+      );
+      await capture(page, "voice-input");
+      await page.reload();
+      await page.getByRole("button", { name: /^语音输入/ }).click();
+      await expect(
+        page.getByRole("textbox", { name: "语音转写结果" }),
+      ).toHaveValue("这是一段转写结果");
+      await page.getByRole("button", { name: "复制结果", exact: true }).click();
+      await expect(page.getByRole("dialog")).toContainText("已复制");
+      await page.evaluate(() => (window as any).featuresTest.disconnect());
+      await expect(
+        page.getByRole("button", { name: "开始试录" }),
+      ).toBeDisabled();
+    });
 
-test("Codex connection requires confirmation and a real event before reporting receipt", { tag: "@smoke" }, async ({
-  page,
-}) => {
-  await install(page);
-  await page.goto("/");
-  await page.getByRole("button", { name: "新手引导", exact: true }).click();
-  await page
-    .getByRole("navigation", { name: "设置步骤" })
-    .getByRole("button", { name: "连接开发工具", exact: true })
-    .click();
-  const card = page.getByRole("region", { name: "Codex 接入" });
-  await card.getByRole("button", { name: "连接 Codex", exact: true }).click();
-  expect(
-    await page.evaluate(() => (window as any).featuresTest.calls),
-  ).toHaveLength(0);
-  await auditLayout(page, "confirm-codex");
-  await card.getByRole("button", { name: "确认连接 Codex" }).click();
-  await expect(card).toContainText("已接入，联动关闭");
-  await expect(
-    card.getByRole("button", { name: "移除 Codex 接入" }),
-  ).toBeVisible();
-  await card.getByRole("button", { name: "启用手动联动", exact: true }).click();
-  await expect(card).toContainText("已接入，等待事件");
-  await page.evaluate(() => (window as any).featuresTest.codexEvent());
-  await expect(card).toContainText("已收到事件");
-  await card.getByRole("button", { name: "移除 Codex 接入" }).click();
-  await expect(card).toContainText("尚未连接 Codex");
-});
+    await test.step("removed AI page stays hidden and the physical lever opens its inspector", async () => {
+      await clearWorkspace(page);
+      await page.setViewportSize({ width: 1120, height: 800 });
 
-test.describe("First launch", () => {
-  test.use({ storageState: { cookies: [], origins: [] } });
-  test("fresh install opens setup and dismissal persists without enabling features", { tag: "@smoke" }, async ({
-    page,
-  }) => {
-    await install(page);
-    await page.goto("/");
-    await expect(page.getByRole("dialog")).toContainText("开始使用 AhaKey");
-    await capture(page, "first-run-setup");
-    await page.getByRole("button", { name: "连接开发工具" }).click();
-    await expect(
-      page.getByRole("region", { name: "Codex 接入" }),
-    ).toContainText("尚未连接 Codex");
-    expect(
-      await page.evaluate(() => (window as any).featuresTest.calls),
-    ).toHaveLength(0);
-    await page.getByRole("button", { name: "稍后设置" }).click();
-    await page.reload();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await page.getByRole("button", { name: "新手引导" }).click();
-    await expect(page.getByRole("dialog")).toContainText("开始使用 AhaKey");
-  });
-});
+      await page.goto("/");
+      await expect(
+        page.getByRole("button", { name: "AI 编程联动", exact: true }),
+      ).toHaveCount(0);
+      await page.getByRole("button", { name: /^拨杆/ }).click();
+      await expect(page.getByRole("dialog")).toContainText("设备信息");
+      await expect(
+        page.getByRole("radiogroup", { name: "审批方式" }),
+      ).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "配置拨杆", exact: true }).click();
+      await expect(
+        page.getByRole("complementary", { name: "配置检查器" }),
+      ).toContainText("实体拨杆");
+      expect(
+        await page.evaluate(() => (window as any).featuresTest.calls),
+      ).toHaveLength(0);
+    });
 
-test("voice and setup remain readable through their full scroll areas", async ({
-  page,
-}) => {
-  await install(page);
-  await page.goto("/");
-  await page.getByRole("button", { name: /^语音输入/ }).click();
-  await auditLayout(page, "voice-top");
-  await page.getByText("打开系统权限设置", { exact: true }).click();
-  await auditLayout(page, "voice-permissions");
-  await page
-    .getByRole("button", { name: "保存录音设置", exact: true })
-    .scrollIntoViewIfNeeded();
-  await auditLayout(page, "voice-bottom");
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "新手引导", exact: true }).click();
-  for (const [index, step] of [
-    "连接键盘",
-    "语音与权限",
-    "连接开发工具",
-    "完成",
-  ].entries()) {
-    await page
-      .getByRole("navigation", { name: "设置步骤" })
-      .getByRole("button", { name: step, exact: true })
-      .click();
-    await auditLayout(page, `setup-${index}`);
-  }
-  expect(
-    await page.evaluate(() => (window as any).featuresTest.calls),
-  ).toHaveLength(0);
-});
+    await test.step("voice and setup remain readable through their full scroll areas", async () => {
+      await clearWorkspace(page);
 
-for (const [tool, name] of [
-  ["claude", "Claude Code"],
-  ["cursor", "Cursor"],
-  ["kimi", "Kimi Code"],
-]) {
-  test(`${name} installs independently and keeps other tool state`, async ({
-    page,
-  }) => {
+      await page.goto("/");
+      await page.getByRole("button", { name: /^语音输入/ }).click();
+      await auditLayout(page, "voice-top");
+      await page.getByText("打开系统权限设置", { exact: true }).click();
+      await auditLayout(page, "voice-permissions");
+      await page
+        .getByRole("button", { name: "保存录音设置", exact: true })
+        .scrollIntoViewIfNeeded();
+      await auditLayout(page, "voice-bottom");
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "新手引导", exact: true }).click();
+      for (const [index, step] of [
+        "连接键盘",
+        "语音与权限",
+        "连接开发工具",
+        "完成",
+      ].entries()) {
+        await page
+          .getByRole("navigation", { name: "设置步骤" })
+          .getByRole("button", { name: step, exact: true })
+          .click();
+        await auditLayout(page, `setup-${index}`);
+      }
+      expect(
+        await page.evaluate(() => (window as any).featuresTest.calls),
+      ).toHaveLength(0);
+    });
+  },
+);
+
+test(
+  "Codex connection requires confirmation and a real event before reporting receipt",
+  { tag: "@smoke" },
+  async ({ page }) => {
     await install(page);
     await page.goto("/");
     await page.getByRole("button", { name: "新手引导", exact: true }).click();
     await page
+      .getByRole("navigation", { name: "设置步骤" })
       .getByRole("button", { name: "连接开发工具", exact: true })
       .click();
-    await page
-      .getByRole("combobox", { name: "开发工具", exact: true })
-      .selectOption(tool);
-    const card = page.getByRole("region", {
-      name: `${name} 接入`,
-      exact: true,
-    });
-    await expect(card).toContainText(`尚未连接 ${name}`);
-    await card
-      .getByRole("button", { name: `连接 ${name}`, exact: true })
-      .click();
-    await expect(card).toContainText(`/fixture/.${tool}/`);
-    await card
-      .getByRole("button", { name: `确认连接 ${name}`, exact: true })
-      .click();
+    const card = page.getByRole("region", { name: "Codex 接入" });
+    await card.getByRole("button", { name: "连接 Codex", exact: true }).click();
+    expect(
+      await page.evaluate(() => (window as any).featuresTest.calls),
+    ).toHaveLength(0);
+    await auditLayout(page, "confirm-codex");
+    await card.getByRole("button", { name: "确认连接 Codex" }).click();
     await expect(card).toContainText("已接入，联动关闭");
-    if (tool === "kimi")
-      await expect(card).toContainText("批准操作仍在 Kimi 中完成");
-    await auditLayout(page, `integration-${tool}`);
-    await page
-      .getByRole("combobox", { name: "开发工具", exact: true })
-      .selectOption("codex");
     await expect(
-      page.getByRole("region", { name: "Codex 接入", exact: true }),
-    ).toContainText("尚未连接 Codex");
-    await page
-      .getByRole("combobox", { name: "开发工具", exact: true })
-      .selectOption(tool);
-    await expect(card).toContainText("已接入，联动关闭");
+      card.getByRole("button", { name: "移除 Codex 接入" }),
+    ).toBeVisible();
     await card
-      .getByRole("button", { name: `移除 ${name} 接入`, exact: true })
+      .getByRole("button", { name: "启用手动联动", exact: true })
       .click();
-    await expect(card).toContainText(`尚未连接 ${name}`);
-    const calls = await page.evaluate(() => (window as any).featuresTest.calls);
-    expect(calls).toEqual([
-      { command: "tool_integration", tool, action: "install" },
-      { command: "tool_integration", tool, action: "remove" },
-    ]);
-  });
-}
+    await expect(card).toContainText("已接入，等待事件");
+    await page.evaluate(() => (window as any).featuresTest.codexEvent());
+    await expect(card).toContainText("已收到事件");
+    await card.getByRole("button", { name: "移除 Codex 接入" }).click();
+    await expect(card).toContainText("尚未连接 Codex");
+  },
+);
+
+test.describe("First launch", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  test(
+    "fresh install opens setup and dismissal persists without enabling features",
+    { tag: "@smoke" },
+    async ({ page }) => {
+      await install(page);
+      await page.goto("/");
+      await expect(page.getByRole("dialog")).toContainText("开始使用 AhaKey");
+      await capture(page, "first-run-setup");
+      await page.getByRole("button", { name: "连接开发工具" }).click();
+      await expect(
+        page.getByRole("region", { name: "Codex 接入" }),
+      ).toContainText("尚未连接 Codex");
+      expect(
+        await page.evaluate(() => (window as any).featuresTest.calls),
+      ).toHaveLength(0);
+      await page.getByRole("button", { name: "稍后设置" }).click();
+      await page.reload();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await page.getByRole("button", { name: "新手引导" }).click();
+      await expect(page.getByRole("dialog")).toContainText("开始使用 AhaKey");
+    },
+  );
+});
+
+test("Tool installs and removals leave Codex and sibling integrations unchanged", async ({
+  page,
+}) => {
+  await install(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "新手引导", exact: true }).click();
+  await page.getByRole("button", { name: "连接开发工具", exact: true }).click();
+
+  const expected: { command: string; tool: string; action: string }[] = [];
+  for (const [tool, name] of [
+    ["claude", "Claude Code"],
+    ["cursor", "Cursor"],
+    ["kimi", "Kimi Code"],
+  ]) {
+    await test.step(name, async () => {
+      await page
+        .getByRole("combobox", { name: "开发工具", exact: true })
+        .selectOption(tool);
+      const card = page.getByRole("region", {
+        name: `${name} 接入`,
+        exact: true,
+      });
+      await expect(card).toContainText(`尚未连接 ${name}`);
+      await card
+        .getByRole("button", { name: `连接 ${name}`, exact: true })
+        .click();
+      await expect(card).toContainText(`/fixture/.${tool}/`);
+      await card
+        .getByRole("button", { name: `确认连接 ${name}`, exact: true })
+        .click();
+      await expect(card).toContainText("已接入，联动关闭");
+      if (tool === "kimi")
+        await expect(card).toContainText("批准操作仍在 Kimi 中完成");
+      await auditLayout(page, `integration-${tool}`);
+      await page
+        .getByRole("combobox", { name: "开发工具", exact: true })
+        .selectOption("codex");
+      await expect(
+        page.getByRole("region", { name: "Codex 接入", exact: true }),
+      ).toContainText("尚未连接 Codex");
+      await page
+        .getByRole("combobox", { name: "开发工具", exact: true })
+        .selectOption(tool);
+      await expect(card).toContainText("已接入，联动关闭");
+      await card
+        .getByRole("button", { name: `移除 ${name} 接入`, exact: true })
+        .click();
+      await expect(card).toContainText(`尚未连接 ${name}`);
+      const calls = await page.evaluate(
+        () => (window as any).featuresTest.calls,
+      );
+      expected.push(
+        { command: "tool_integration", tool, action: "install" },
+        { command: "tool_integration", tool, action: "remove" },
+      );
+      expect(calls).toEqual(expected);
+    });
+  }
+});
 
 test("unsaved voice preferences retain the window until saved", async ({
   page,
