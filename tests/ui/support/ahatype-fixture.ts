@@ -1,7 +1,9 @@
 import { expect, type Page } from "@playwright/test";
 import { installRuntime, type Harness } from "./runtime-fixture";
-export async function setup(page: Page) {
+export async function installAccount(page: Page) {
   await installRuntime(page, false, 2, false, true);
+}
+export async function setup(page: Page) {
   await page.goto("/");
   await expect(
     page.getByText("已知 16 / 16 个键位", { exact: true }),
