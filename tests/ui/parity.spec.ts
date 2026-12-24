@@ -67,6 +67,13 @@ test.beforeEach(async ({ page }) => {
         w.received.push({ query: args.operationId });
         return w.lost;
       }
+      if (
+        cmd === "system_open_settings" &&
+        args.pane === "terminalAccessibility"
+      ) {
+        w.received.push({ cmd, pane: args.pane });
+        return;
+      }
       if (cmd === "terminal_control") {
         if (args.action !== "get")
           w.received.push({ cmd, action: args.action });
@@ -358,13 +365,18 @@ test("terminal highlighting is optional and does not grant approval or ask for p
   const control = page.getByLabel("跟随前台终端高亮任务");
   await expect(control).not.toBeChecked();
   await control.check();
-  await expect(page.getByText("请求终端访问权限")).toBeVisible();
+  await expect(page.getByText("拖拽授权终端高亮")).toBeVisible();
   expect(await commands(page)).toEqual([
     { cmd: "terminal_control", action: "enable" },
   ]);
+  await page.getByText("拖拽授权终端高亮").click();
+  expect((await commands(page)).at(-1)).toEqual({
+    cmd: "system_open_settings",
+    pane: "terminalAccessibility",
+  });
   await control.uncheck();
-  await expect(page.getByText("请求终端访问权限")).toHaveCount(0);
-  expect(await commands(page)).toHaveLength(2);
+  await expect(page.getByText("拖拽授权终端高亮")).toHaveCount(0);
+  expect(await commands(page)).toHaveLength(3);
 });
 test("selecting multi-task display requires confirmation on the bound device", async ({
   page,

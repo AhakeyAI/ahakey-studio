@@ -343,3 +343,29 @@ test("a lost activation reply requires readback without declaring the input disa
     ),
   ).toBe(1);
 });
+
+test("an authorized but disabled listener is handled separately from a missing permission", async ({
+  page,
+}) => {
+  await installVoiceSetup(page);
+  const setup = page.getByRole("region", { name: "首次配置语音键" });
+  await page.evaluate(() => (window as any).voiceSetup.listener("disabled"));
+  await expect(
+    setup.getByRole("button", { name: "启用并重启后台" }),
+  ).toBeEnabled();
+  await expect(setup).not.toContainText("先开启输入监控");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "新手引导", exact: true }).click();
+  await page.getByRole("button", { name: "语音与权限" }).click();
+  await expect(setup).toHaveCount(0);
+  await page.evaluate(() => (window as any).voiceSetup.listener("listening"));
+  await expect(setup.getByLabel("首次配置输入设备")).toHaveValue("hid-unique");
+  await setup.getByRole("button", { name: "读取四模式语音方案" }).click();
+  await setup.getByRole("button", { name: "按读取方案启用语音键" }).click();
+  await expect(setup).toContainText("语音键处理已开启");
+  const progress = page.getByRole("list", { name: "按键语音配置进度" });
+  await expect(progress.getByLabel("已完成")).toHaveCount(4);
+  await auditLayout(page, "guided-voice-ready");
+  await page.getByRole("navigation", { name: "设置步骤" }).getByRole("button", { name: "完成" }).click();
+  await expect(page.getByRole("dialog")).toContainText("语音键：已启用");
+});

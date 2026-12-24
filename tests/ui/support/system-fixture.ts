@@ -13,6 +13,7 @@ export async function installSystem(page: Page, owner: "managed" | "external") {
       active: (managed ? false : null) as boolean | null,
       available: true,
       editable: managed,
+      terminalAccessibility: false,
       mock: false,
     };
     let phase = managed ? "running" : "external";
@@ -43,11 +44,22 @@ export async function installSystem(page: Page, owner: "managed" | "external") {
         channel.onmessage(structuredClone(view));
     };
     w.inputCalls = [];
+    w.settings = settings;
+    w.snapshot = view.inspection.snapshot;
     w.statusReads = 0;
     w.settingsCalls = [];
     w.updateInput = (input: unknown, status = "connected") => {
       view.status = status;
       view.inspection.snapshot.input = input;
+      publish();
+    };
+    w.updateAccessibility = (accessibility: boolean, available = true) => {
+      view.inspection.snapshot.voice = {
+        available,
+        accessibility,
+        preferences: { enabled: false, autoInsert: false },
+        status: "idle",
+      };
       publish();
     };
     w.isTauri = true;
@@ -79,8 +91,31 @@ export async function installSystem(page: Page, owner: "managed" | "external") {
             };
           return;
         }
-        if (command === "runtime_input_settings")
+        if (command === "runtime_input_settings") {
+          if (w.failRead)
+            throw { code: "SERVICE_ERROR", message: "无法核对后台管理进程。" };
           return structuredClone(settings);
+        }
+        if (command === "runtime_activate_input" && managed) {
+          w.inputCalls.push({ command, instanceId: args.instanceId });
+          if (w.failRestart)
+            throw { code: "SERVICE_ERROR", message: "后台未能启动。" };
+          settings.enabled = true;
+          settings.active = true;
+          view.status = "reconnecting";
+          publish();
+          w.completeRestart = () => {
+            view.generation++;
+            view.inspection.instanceId = view.inspection.snapshot.instanceId =
+              "b";
+            w.updateInput({
+              status: "deviceUnavailable",
+              permission: "granted",
+              devices: [],
+            });
+          };
+          return;
+        }
         if (managed && command === "runtime_set_input_monitor") {
           w.inputCalls.push({ command, enabled: args.enabled });
           settings.enabled = args.enabled;

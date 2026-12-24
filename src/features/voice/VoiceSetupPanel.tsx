@@ -1,3 +1,4 @@
+import { InputProgress, useInput } from "../../platform/macos/InputSettings";
 import { VoiceInitializationPanel } from "./VoiceInitializationPanel";
 import { useEffect, useRef, useState } from "react";
 import type { ClientView, VoiceSetupPreview } from "../../runtime/types";
@@ -27,19 +28,34 @@ export function VoiceSetupPanel({
   runtime,
   busy,
   onBusyChange: setBusy,
+  embedded,
 }: {
   runtime: ClientView;
   busy: boolean;
   onBusyChange: (busy: boolean) => void;
+  embedded: boolean;
 }) {
+  const monitor = useInput();
   const view = runtime.inspection?.snapshot.voice;
   const devices = runtime.inspection?.snapshot.devices ?? [];
-  const input = runtime.inspection?.snapshot.input;
+  const input = monitor.input;
   const [deviceId, setDeviceId] = useState(
     view?.preferences.deviceId ??
       (devices.length === 1 ? devices[0].deviceId : ""),
   );
-  const [inputId, setInputId] = useState(view?.preferences.inputDeviceId ?? "");
+  const [chosenInput, setInputId] = useState<string | null>(
+    view?.preferences.inputDeviceId ?? null,
+  );
+  const singleSource =
+    devices.length === 1 &&
+    input?.devices.length === 1 &&
+    input.status === "listening" &&
+    input.permission === "granted";
+  const inputId =
+    chosenInput ?? (singleSource ? input.devices[0].inputDeviceId : "");
+  useEffect(() => {
+    if (!deviceId && devices.length === 1) setDeviceId(devices[0].deviceId);
+  }, [devices, deviceId]);
   const [autoInsert, setAutoInsert] = useState(true);
   const [plan, setPlan] = useState<VoiceSetupPreview | null>(null);
   const [progress, setProgress] = useState(0);
@@ -232,6 +248,14 @@ export function VoiceSetupPanel({
   return (
     <section className="system-card voice-setup" aria-label="首次配置语音键">
       <h3>首次配置语音键</h3>
+      {!embedded && <InputProgress disabled={busy || !!active} />}
+      {sourceReady && !confirmed && (
+        <p className="field-hint">
+          {plan
+            ? "请核对键位与输入设备，确认后即可启用语音键。"
+            : "请读取四个模式，核对键位后启用语音键。"}
+        </p>
+      )}
       <p>
         读取四个模式的现有设置，确认每个模式的用途，再关联同一台键盘的输入设备。
       </p>
@@ -243,7 +267,7 @@ export function VoiceSetupPanel({
           disabled={busy || !!active}
           onChange={(e) => {
             setDeviceId(e.target.value);
-            setInputId("");
+            setInputId(null);
           }}
         >
           <option value="">请选择键盘</option>
@@ -347,37 +371,45 @@ export function VoiceSetupPanel({
           ))}
         </select>
       </label>
-      {!sourceReady && (
-        <p className="field-hint">
-          先开启输入监控，选择与上述键盘对应的输入设备；请松开所有实体按键。
-        </p>
+      {!sourceReady &&
+        input?.status === "listening" &&
+        input.permission === "granted" && (
+          <p className="field-hint">
+            请选择与上述键盘对应的输入设备，并松开所有实体按键。
+          </p>
+        )}
+      {!embedded && (
+        <div className="voice-actions">
+          <button
+            disabled={busy || !!active || !monitor.canGuide}
+            onClick={() => void permission("inputMonitoring")}
+          >
+            {input?.permission === "granted"
+              ? "查看输入监控设置"
+              : "输入监控设置 · 拖拽授权"}
+          </button>
+          <button
+            disabled={busy || !!active || !view?.available}
+            onClick={() => void permission()}
+          >
+            请求麦克风与语音权限
+          </button>
+          <button
+            disabled={busy || !!active || !monitor.canGuide}
+            onClick={() => void permission("accessibility")}
+          >
+            {view?.available && view.accessibility
+              ? "查看辅助功能设置"
+              : "辅助功能设置 · 拖拽授权"}
+          </button>
+          <button
+            disabled={busy || !!active || !view?.available}
+            onClick={() => void permission(undefined, "refresh")}
+          >
+            重新检查权限
+          </button>
+        </div>
       )}
-      <div className="voice-actions">
-        <button
-          disabled={busy || !!active}
-          onClick={() => void permission("inputMonitoring")}
-        >
-          输入监控设置
-        </button>
-        <button
-          disabled={busy || !!active || !view?.available}
-          onClick={() => void permission()}
-        >
-          请求麦克风与语音权限
-        </button>
-        <button
-          disabled={busy || !!active}
-          onClick={() => void permission("accessibility")}
-        >
-          辅助功能设置
-        </button>
-        <button
-          disabled={busy || !!active || !view?.available}
-          onClick={() => void permission(undefined, "refresh")}
-        >
-          重新检查权限
-        </button>
-      </div>
       {fn && !view?.available && (
         <p role="status">
           Fn/Globe 映射需要语音组件就绪；无需麦克风或语音识别授权。
@@ -388,7 +420,12 @@ export function VoiceSetupPanel({
           <p role="status">
             麦克风：{view?.microphone === "granted" ? "已允许" : "待授权"}
             ；语音识别：{view?.speech === "granted" ? "已允许" : "待授权"}
-            ；辅助功能：{view?.accessibility ? "已允许" : "待授权"}
+            ；辅助功能：
+            {!connected || !view?.available
+              ? "状态未知"
+              : view.accessibility
+                ? "已允许"
+                : "待授权"}
           </p>
           <label className="voice-check">
             <input
@@ -401,10 +438,14 @@ export function VoiceSetupPanel({
           </label>
         </>
       )}
-      <p className="field-hint">
-        系统要求授权时请在弹窗中允许。输入监控已开启但状态未更新时，请退出并重新打开
-        Studio。
-      </p>
+      {!embedded && (
+        <p className="field-hint">
+          {monitor.canGuide &&
+            (input?.permission !== "granted" || !view?.accessibility) &&
+            "将浮窗图标拖入对应列表并开启开关，授权状态会自动更新。"}
+          麦克风和语音识别请在系统弹窗中允许。
+        </p>
+      )}
       <button
         className="primary-button"
         disabled={!canApply}

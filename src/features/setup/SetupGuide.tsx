@@ -1,6 +1,7 @@
 import { platform } from "../../platform";
 import { useState } from "react";
 import type { ClientView } from "../../runtime/types";
+import { DeviceDiscovery } from "../system/DeviceDiscovery";
 import { SystemPanel } from "../system/SystemPanel";
 import { VoicePanel } from "../voice/VoicePanel";
 import { ToolConnection } from "../hooks/ToolConnection";
@@ -33,8 +34,20 @@ export function SetupGuide({
   const connected = runtime.status === "connected";
   const keyboard =
     connected && snapshot?.devices.some((d) => d.connectionState === "ready");
+  const input = connected ? snapshot?.input : null;
+  const granted = input?.permission === "granted";
+  const listening =
+    granted &&
+    (input?.status === "listening" || input?.status === "deviceUnavailable");
+  const detected = listening && !!input?.devices.length;
   const voice =
     connected &&
+    (!platform.inputMonitor ||
+      (snapshot?.input?.status === "listening" &&
+        snapshot.input.permission === "granted" &&
+        snapshot.input.devices.some(
+          (d) => d.inputDeviceId === snapshot.voice?.preferences.inputDeviceId,
+        ))) &&
     snapshot?.voice?.preferences.enabled &&
     snapshot.voice.routeReady !== false;
   function finish() {
@@ -64,15 +77,41 @@ export function SetupGuide({
         <section className="system-card">
           <h3>{keyboard ? "键盘已连接" : "打开 AhaKey 键盘"}</h3>
           {!keyboard ? <p>开启键盘与蓝牙，等待连接。</p> : null}
+          {!keyboard && platform.inputMonitor && (
+            <DeviceDiscovery runtime={runtime} />
+          )}
           <ServicePanel />
         </section>
       ) : null}
       {step === 1 ? (
         <>
-          <SystemPanel runtime={runtime} />
-          {platform.voice && (
-            <VoicePanel key={runtime.generation} runtime={runtime} />
+          {platform.inputMonitor && (
+            <ol className="permission-steps" aria-label="按键语音配置进度">
+              {(
+                [
+                  ["输入监控", granted],
+                  ["后台监听", listening],
+                  ["检测键盘", detected],
+                  ["启用语音键", voice],
+                ] as const
+              ).map(([label, done], index) => (
+                <li key={label} className={done ? "done" : ""}>
+                  <span aria-label={done ? "已完成" : "待完成"}>
+                    {done ? "✓" : index + 1}
+                  </span>
+                  {label}
+                </li>
+              ))}
+            </ol>
           )}
+          <SystemPanel runtime={runtime} guided={platform.inputMonitor} />
+          {platform.inputMonitor && detected && !keyboard && (
+            <p className="field-hint">已识别按键输入，等待蓝牙配置连接恢复。</p>
+          )}
+          {platform.voice &&
+            (!platform.inputMonitor || (detected && keyboard)) && (
+              <VoicePanel embedded key={runtime.generation} runtime={runtime} />
+            )}
         </>
       ) : null}
       {step === 2 ? <ToolConnection runtime={runtime} /> : null}

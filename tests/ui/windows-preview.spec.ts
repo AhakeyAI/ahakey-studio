@@ -33,7 +33,7 @@ test("Windows service and Bluetooth settings", async ({ page }) => {
   await page.getByRole("button", { name: "系统与权限", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("打开 Windows 蓝牙设置");
   await expect(page.getByRole("dialog")).toContainText("后台 Runtime");
-  await expect(page.getByRole("dialog")).not.toContainText("打开输入监控权限");
+  await expect(page.getByRole("dialog")).not.toContainText("拖拽授权");
 });
 test("Windows editing and write request", async ({ page }) => {
   await page.evaluate(() => (window as any).studioTest.updateVoice({}));

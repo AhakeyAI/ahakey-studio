@@ -263,6 +263,7 @@ export type SettingsPane =
   | "microphone"
   | "speechRecognition"
   | "accessibility"
+  | "terminalAccessibility"
   | "dictation"
   | "siri";
 export function openSystemSettings(pane: SettingsPane): Promise<void> {
@@ -270,7 +271,14 @@ export function openSystemSettings(pane: SettingsPane): Promise<void> {
   return invoke("system_open_settings", { pane });
 }
 
+export function activateInput(instanceId: string): Promise<void> {
+  requireDesktop();
+  return invoke("runtime_activate_input", { instanceId });
+}
+
 export interface InputSettingsState {
+  guideError?: string | null;
+  terminalAccessibility?: boolean;
   enabled: boolean;
   active: boolean | null;
   available: boolean;

@@ -1,3 +1,4 @@
+import { InputProvider } from "./platform/macos/InputSettings";
 import { platform, useUpdates } from "./platform";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { FirmwarePanel } from "./platform/macos/FirmwarePanel";
@@ -828,102 +829,110 @@ export default function App() {
         </div>
       </footer>
       {sheet ? (
-        <Dialog
-          key={sheet}
-          title={sheetTitles[sheet]}
-          className={`studio-sheet ${sheet === "device" ? "device-sheet" : sheet === "help" ? "help-sheet" : sheet === "about" || sheet === "firmware" ? "compact-sheet" : ""}`}
-          onClose={() => {
-            if (sheet === "welcome") rememberSetup();
-            setSheet(null);
-          }}
-          actions={
-            <>
-              {cancelButton}
-              <button
-                className="secondary-button"
-                onClick={() => {
-                  if (sheet === "welcome") rememberSetup();
-                  setSheet(null);
-                }}
-              >
-                {sheet === "welcome" ? "关闭引导" : "完成"}
-              </button>
-            </>
+        <InputProvider
+          runtime={runtime}
+          active={
+            platform.inputMonitor &&
+            ["system", "welcome", "voice", "hooks"].includes(sheet)
           }
         >
-          {sheet === "device" ? (
-            <DeviceDetails
-              key={`${runtime.generation}:${device?.deviceId}`}
-              device={device}
-              runtime={runtime}
-              selectedId={selectedId}
-              onSelect={selectDevice}
-            />
-          ) : null}
-          {sheet === "system" ? <SystemPanel runtime={runtime} /> : null}
-          {sheet === "tasks" ? (
-            <>
-              <Tasks runtime={runtime} controller={controller} />
-            </>
-          ) : null}
-          {sheet === "help" ? <HelpPanel /> : null}
-          {sheet === "welcome" ? (
-            <SetupGuide runtime={runtime} onClose={() => setSheet(null)} />
-          ) : null}
-          {sheet === "ahatype" ? (
-            <AhaTypePanel key={runtime.generation} runtime={runtime} />
-          ) : null}
-          {sheet === "hooks" && (
-            <HookCenter
-              key={runtime.generation + ":" + device?.deviceId}
-              runtime={runtime}
-              device={device}
-            />
-          )}
-          {platform.voice &&
-            !platform.localWhisper &&
-            sheet === "voice" &&
-            device &&
-            runtime.inspection?.methods.includes("voice.handoff") && (
-              <VoiceHandoff
-                key={
-                  runtime.generation +
-                  ":" +
-                  device.deviceId +
-                  ":" +
-                  device.information?.connectionId
-                }
+          <Dialog
+            key={sheet}
+            title={sheetTitles[sheet]}
+            className={`studio-sheet ${sheet === "device" ? "device-sheet" : sheet === "help" ? "help-sheet" : sheet === "about" || sheet === "firmware" ? "compact-sheet" : ""}`}
+            onClose={() => {
+              if (sheet === "welcome") rememberSetup();
+              setSheet(null);
+            }}
+            actions={
+              <>
+                {cancelButton}
+                <button
+                  className="secondary-button"
+                  onClick={() => {
+                    if (sheet === "welcome") rememberSetup();
+                    setSheet(null);
+                  }}
+                >
+                  {sheet === "welcome" ? "关闭引导" : "完成"}
+                </button>
+              </>
+            }
+          >
+            {sheet === "device" ? (
+              <DeviceDetails
+                key={`${runtime.generation}:${device?.deviceId}`}
+                device={device}
+                runtime={runtime}
+                selectedId={selectedId}
+                onSelect={selectDevice}
+              />
+            ) : null}
+            {sheet === "system" ? <SystemPanel runtime={runtime} /> : null}
+            {sheet === "tasks" ? (
+              <>
+                <Tasks runtime={runtime} controller={controller} />
+              </>
+            ) : null}
+            {sheet === "help" ? <HelpPanel /> : null}
+            {sheet === "welcome" ? (
+              <SetupGuide runtime={runtime} onClose={() => setSheet(null)} />
+            ) : null}
+            {sheet === "ahatype" ? (
+              <AhaTypePanel key={runtime.generation} runtime={runtime} />
+            ) : null}
+            {sheet === "hooks" && (
+              <HookCenter
+                key={runtime.generation + ":" + device?.deviceId}
                 runtime={runtime}
                 device={device}
               />
             )}
-          {platform.voice && sheet === "voice" ? (
-            <VoicePanel key={runtime.generation} runtime={runtime} />
-          ) : null}
-          {sheet === "restore" &&
-            (device && hasControls({ device, runtime }) ? (
-              <RestoreControl
-                key={
-                  runtime.generation +
-                  ":" +
-                  device.deviceId +
-                  ":" +
-                  device.information?.connectionId
-                }
-                device={device}
-                runtime={runtime}
+            {platform.voice &&
+              !platform.localWhisper &&
+              sheet === "voice" &&
+              device &&
+              runtime.inspection?.methods.includes("voice.handoff") && (
+                <VoiceHandoff
+                  key={
+                    runtime.generation +
+                    ":" +
+                    device.deviceId +
+                    ":" +
+                    device.information?.connectionId
+                  }
+                  runtime={runtime}
+                  device={device}
+                />
+              )}
+            {platform.voice && sheet === "voice" ? (
+              <VoicePanel key={runtime.generation} runtime={runtime} />
+            ) : null}
+            {sheet === "restore" &&
+              (device && hasControls({ device, runtime }) ? (
+                <RestoreControl
+                  key={
+                    runtime.generation +
+                    ":" +
+                    device.deviceId +
+                    ":" +
+                    device.information?.connectionId
+                  }
+                  device={device}
+                  runtime={runtime}
+                />
+              ) : (
+                <p>请先连接键盘，再读取恢复状态。</p>
+              ))}
+            {platform.firmware && sheet === "firmware" ? (
+              <FirmwarePanel
+                version={device?.information?.firmware.version}
+                hardware={device?.information?.firmware.hardwareRevision}
               />
-            ) : (
-              <p>请先连接键盘，再读取恢复状态。</p>
-            ))}
-          {platform.firmware && sheet === "firmware" ? (
-            <FirmwarePanel
-              version={device?.information?.firmware.version}
-              hardware={device?.information?.firmware.hardwareRevision}
-            />
-          ) : null}
-          {sheet === "about" ? updates.panel : null}
-        </Dialog>
+            ) : null}
+            {sheet === "about" ? updates.panel : null}
+          </Dialog>
+        </InputProvider>
       ) : null}
       {focusedOperation ? (
         <OperationDialog

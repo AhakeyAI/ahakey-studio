@@ -13,6 +13,7 @@ export type SetupHarness = {
   updateVoice(patch: Partial<VoiceView>): void;
   reconnect(id: string): void;
   permission(value: string): void;
+  listener(status: string): void;
   incomplete(mode: number): void;
   fail(method: string, code: string, outcomeUnknown?: boolean): void;
   holdApply(): void;
@@ -116,6 +117,14 @@ export async function installVoiceSetup(page: Page, systemOnly = false) {
           connection = id;
           publish();
         },
+        listener(status) {
+          input.status = status;
+          input.devices =
+            status === "listening"
+              ? [{ name: "AhaKey X1", inputDeviceId: "hid-unique" }]
+              : [];
+          publish();
+        },
         permission(value) {
           input.permission = value;
           publish();
@@ -199,6 +208,14 @@ export async function installVoiceSetup(page: Page, systemOnly = false) {
           });
         }
         if (name === "runtime_unwatch") channels.delete(args.listenerId);
+        if (name === "runtime_input_settings")
+          return {
+            enabled: input.status !== "disabled",
+            active: input.status !== "disabled",
+            editable: true,
+            mock: false,
+            available: true,
+          };
         if (name === "system_open_settings") {
           w.voiceSetup.settings.push(args.pane);
           return;

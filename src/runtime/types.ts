@@ -323,6 +323,7 @@ export interface VoiceTranscript {
   requiresReview: boolean;
 }
 export interface VoiceView {
+  permissionRevision?: number;
   processingError?: string | null;
   supportsProcessedText?: boolean;
   deferredTranscripts?: VoiceTranscriptSummary[];

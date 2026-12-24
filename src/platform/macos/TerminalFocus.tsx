@@ -1,3 +1,5 @@
+import { useInput } from "./InputSettings";
+import { openSystemSettings } from "../../runtime/client";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -12,6 +14,8 @@ const messages = {
 };
 type Status = { status: keyof typeof messages; canAuthorize: boolean };
 export function TerminalFocus() {
+  const { settings } = useInput();
+  const trusted = settings?.terminalAccessibility;
   const [state, update] = useState<Status>();
   const [failed, error] = useState(false);
   useEffect(() => {
@@ -35,6 +39,10 @@ export function TerminalFocus() {
   async function action(kind: "enable" | "disable" | "authorize") {
     error(false);
     try {
+      if (kind === "authorize" && !trusted) {
+        await openSystemSettings("terminalAccessibility");
+        return;
+      }
       await invoke("terminal_control", { action: kind });
       // Refresh the authorization button too when returning from System Settings.
       const next = await invoke<Status>("terminal_control", { action: "get" });
@@ -58,14 +66,17 @@ export function TerminalFocus() {
       <p className="field-hint">
         {failed
           ? "请在 macOS 版 Studio 中设置终端高亮。"
-          : state && messages[state.status]}
+          : state &&
+            (state.status === "accessibility" && trusted
+              ? "Studio 辅助功能已授权，请切换到终端。"
+              : messages[state.status])}
       </p>
       {state?.canAuthorize && (
         <button
           className="secondary-button"
           onClick={() => void action("authorize")}
         >
-          请求终端访问权限
+          {trusted ? "请求终端自动化权限" : "拖拽授权终端高亮"}
         </button>
       )}
     </div>

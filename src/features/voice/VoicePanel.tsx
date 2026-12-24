@@ -1,3 +1,4 @@
+import { useInput, InputProgress } from "../../platform/macos/InputSettings";
 import { platform } from "../../platform";
 import { LocalSpeech } from "../../platform/windows/LocalSpeech";
 import { VoiceSetupPanel } from "./VoiceSetupPanel";
@@ -77,7 +78,14 @@ const outputs: Record<string, string> = {
     : "无法发送粘贴",
 };
 
-export function VoicePanel({ runtime }: { runtime: ClientView }) {
+export function VoicePanel({
+  runtime,
+  embedded = false,
+}: {
+  runtime: ClientView;
+  embedded?: boolean;
+}) {
+  const monitor = useInput();
   const view = runtime.inspection?.snapshot.voice;
   const preferences = view?.preferences ?? {
     enabled: false,
@@ -153,6 +161,19 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
   }
   const control = (action: string) =>
     run("voice.control", { action, sessionId: view?.sessionId ?? null });
+  const hasSetup =
+    !platform.localWhisper &&
+    runtime.inspection?.methods.includes("voice.setup") &&
+    runtime.inspection.methods.includes("configuration.readComponent");
+  const setup = hasSetup && (
+    <VoiceSetupPanel
+      runtime={runtime}
+      busy={busy}
+      embedded={embedded}
+      onBusyChange={setBusy}
+    />
+  );
+  if (embedded && hasSetup) return setup;
   return (
     <section
       className="voice-panel"
@@ -164,15 +185,7 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
           ))
       }
     >
-      {!platform.localWhisper &&
-        runtime.inspection?.methods.includes("voice.setup") &&
-        runtime.inspection.methods.includes("configuration.readComponent") && (
-          <VoiceSetupPanel
-            runtime={runtime}
-            busy={busy}
-            onBusyChange={setBusy}
-          />
-        )}
+      {setup}
       {!supported ? (
         <p className="inline-notice">请连接支持语音输入的新版 Runtime。</p>
       ) : null}
@@ -201,18 +214,46 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
       ) : (
         <div className="system-card">
           <h3>权限</h3>
-          <dl className="permission-list">
+          {!embedded && !hasSetup && (
+            <InputProgress disabled={busy || !!active} />
+          )}
+          <dl className="permission-list" aria-live="polite">
+            <div>
+              <dt>输入监控</dt>
+              <dd>
+                {connected
+                  ? (permissions[
+                      runtime.inspection?.snapshot.input?.permission ??
+                        "unknown"
+                    ] ?? "状态未知")
+                  : "状态未知"}
+              </dd>
+            </div>
             <div>
               <dt>麦克风</dt>
-              <dd>{permissions[view?.microphone ?? "unknown"]}</dd>
+              <dd>
+                {connected && view?.available
+                  ? permissions[view.microphone ?? "unknown"]
+                  : "状态未知"}
+              </dd>
             </div>
             <div>
               <dt>语音识别</dt>
-              <dd>{permissions[view?.speech ?? "unknown"]}</dd>
+              <dd>
+                {connected && view?.available
+                  ? permissions[view.speech ?? "unknown"]
+                  : "状态未知"}
+              </dd>
             </div>
             <div>
               <dt>辅助功能</dt>
-              <dd>{view?.accessibility ? "已授权" : "未授权"}</dd>
+              <dd>
+                {!connected || !view?.available
+                  ? "状态未知"
+                  : view.accessibility
+                    ? "已授权"
+                    : "未授权"}
+              </dd>
             </div>
           </dl>
           <div className="voice-actions">
@@ -225,13 +266,24 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
               }
               onClick={() => control("permissions")}
             >
-              请求语音权限
+              请求麦克风与语音权限
             </button>
             <button
-              disabled={!ready || busy}
-              onClick={() => control("refresh")}
+              disabled={busy || !monitor.canGuide}
+              onClick={() => openPermission("inputMonitoring")}
             >
-              刷新权限
+              {connected &&
+              runtime.inspection?.snapshot.input?.permission === "granted"
+                ? "查看输入监控设置"
+                : "拖拽授权输入监控"}
+            </button>
+            <button
+              disabled={busy || !monitor.canGuide}
+              onClick={() => openPermission("accessibility")}
+            >
+              {connected && view?.available && view.accessibility
+                ? "查看辅助功能设置"
+                : "拖拽授权辅助功能"}
             </button>
           </div>
           <details className="secondary-details">
@@ -250,10 +302,10 @@ export function VoicePanel({ runtime }: { runtime: ClientView }) {
                 语音识别设置
               </button>
               <button
-                disabled={busy}
-                onClick={() => openPermission("accessibility")}
+                disabled={!ready || busy}
+                onClick={() => control("refresh")}
               >
-                辅助功能设置
+                刷新权限
               </button>
             </div>
           </details>
