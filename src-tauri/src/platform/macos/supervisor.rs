@@ -283,14 +283,12 @@ pub async fn run(config_path: PathBuf) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn bounded_backoff() {
+    fn supervisor_backoff_liveness_stop_and_legacy_defaults() {
         assert_eq!(backoff(1).as_secs(), 1);
         assert_eq!(backoff(2).as_secs(), 2);
         assert_eq!(backoff(3).as_secs(), 4);
         assert_eq!(MAX_RESTARTS, 3);
-    }
-    #[test]
-    fn locks_prove_liveness_not_old_status() {
+
         let dir = tempfile::tempdir().unwrap();
         assert!(!supervisor_alive(dir.path()).unwrap());
         let lock = private_file(&dir.path().join("supervisor.lock")).unwrap();
@@ -298,17 +296,12 @@ mod tests {
         assert!(supervisor_alive(dir.path()).unwrap());
         drop(lock);
         assert!(!supervisor_alive(dir.path()).unwrap());
-    }
-    #[test]
-    fn stop_intent_survives_status_updates() {
-        let dir = tempfile::tempdir().unwrap();
+
         request_stop(dir.path()).unwrap();
         publish(dir.path(), &Status::new("running", 0, Some(123), "running")).unwrap();
         assert!(dir.path().join("stop.json").exists());
         assert!(!supervisor_alive(dir.path()).unwrap());
-    }
-    #[test]
-    fn older_service_configuration_keeps_input_observation_disabled() {
+
         let config: Config = serde_json::from_value(serde_json::json!({"runtimeBinary":"/tmp/runtime", "discoveryPath":"/tmp/discovery.json", "mock":true})).unwrap();
         assert!(!config.input_monitor);
     }

@@ -434,7 +434,7 @@ pub fn session_plist(label: &str, binary: &Path, config: &Path) -> String {
 mod tests {
     use super::*;
     #[test]
-    fn restart_requires_matching_idle_instance_and_authorization() {
+    fn restart_requires_matching_installation_authorization_and_session_job() {
         let mut snapshot: runtime_client::Snapshot = serde_json::from_value(serde_json::json!({
             "instanceId":"a", "sequence":"1","devices":[], "operations":[],
             "input":{"status":"disabled","permission":"granted","devices":[]}
@@ -450,9 +450,7 @@ mod tests {
         snapshot.hooks = None;
         snapshot.input.as_mut().unwrap().permission = "denied".into();
         assert!(check_restart(&snapshot, "a").is_err());
-    }
-    #[test]
-    fn permission_file_belongs_to_the_running_installation() {
+
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("session");
         let owner = root.path().join("ahakey-runtime-supervisor");
@@ -483,9 +481,7 @@ mod tests {
         std::fs::write(&config.runtime_binary, b"unrelated").unwrap();
         supervisor::atomic_json(&dir.join("config.json"), &config).unwrap();
         assert!(service.permission_target().is_err());
-    }
-    #[test]
-    fn session_job_is_one_shot_and_escapes_paths() {
+
         let text = session_plist(
             "test",
             "/tmp/A&B/helper".as_ref(),
@@ -496,8 +492,9 @@ mod tests {
         assert!(!text.contains("SuccessfulExit"));
         assert!(!text.contains("LaunchAgents"));
     }
+
     #[tokio::test]
-    async fn same_boot_fault_requires_recovery_but_old_boot_does_not() {
+    async fn boot_recovery_and_helper_preferences_preserve_existing_state() {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join("service");
         supervisor::private_directory(&directory).unwrap();
@@ -520,9 +517,7 @@ mod tests {
             service.start(false).await.unwrap_err().code,
             "RUNTIME_NOT_PACKAGED"
         );
-    }
-    #[tokio::test]
-    async fn input_preferences_require_helper_and_preserve_existing_choice_on_failure() {
+
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join("service");
         let runtime = root.path().join("runtime-binary");

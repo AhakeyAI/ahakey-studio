@@ -264,7 +264,7 @@ pub(crate) async fn open_release(
 mod tests {
     use super::*;
     #[test]
-    fn only_appropriate_stable_installers_are_offered() {
+    fn release_selection_and_verified_non_destructive_download() {
         let data=br#"{"tag_name":"v0.10.0","draft":false,"prerelease":false,"assets":[{"name":"AhaKey-Studio-v0.10.0-macos-aarch64.dmg","size":123}]}"#;
         let i = newer(data, "0.9.1", "aarch64").unwrap().unwrap();
         assert_eq!(i.version, "0.10.0");
@@ -274,9 +274,7 @@ mod tests {
         assert!(newer(b"{}", "0.9.1", "aarch64").is_err());
         assert!(version("1.0.1-beta").is_none());
         assert!(version("1.0.1/other").is_none());
-    }
-    #[test]
-    fn only_verified_downloads_are_saved_and_existing_files_are_kept() {
+
         let dir = tempfile::tempdir().unwrap();
         let file = || NamedTempFile::new_in(dir.path()).unwrap();
         let asset = Asset {

@@ -61,25 +61,25 @@ class ReleaseTests(unittest.TestCase):
 
 
 class TicketValidationTests(unittest.TestCase):
-    def test_transient_ticket_service_failure_is_retried(self):
+    def test_ticket_retry_policy_and_release_gate(self):
         verify = module('verify-release')
-        with patch.object(verify, 'run', side_effect=[subprocess.CalledProcessError(68, 'stapler'), b'valid']) as run, patch.object(verify.time, 'sleep'):
-            verify.validate_ticket(Path('/installed/Studio.app'))
-            self.assertEqual(run.call_count, 2)
-
-    def test_invalid_ticket_fails_without_retry(self):
-        verify = module('verify-release')
-        with patch.object(verify, 'run', side_effect=subprocess.CalledProcessError(65, 'stapler')) as run, patch.object(verify.time, 'sleep'):
-            with self.assertRaises(subprocess.CalledProcessError):
-                verify.validate_ticket(Path('/installed/Studio.app'))
-            self.assertEqual(run.call_count, 1)
-
-    def test_persistent_service_failure_still_blocks_release(self):
-        verify = module('verify-release')
-        with patch.object(verify, 'run', side_effect=subprocess.CalledProcessError(68, 'stapler')) as run, patch.object(verify.time, 'sleep'):
-            with self.assertRaises(subprocess.CalledProcessError):
-                verify.validate_ticket(Path('/installed/Studio.app'))
-            self.assertEqual(run.call_count, 3)
+        target = Path('/installed/Studio.app')
+        transient = subprocess.CalledProcessError(68, 'stapler')
+        invalid = subprocess.CalledProcessError(65, 'stapler')
+        for scenario, replies, succeeds in [
+            ('recovered', [transient, b'valid'], True),
+            ('invalid', [invalid], False),
+            ('unavailable', [transient] * 3, False),
+        ]:
+            with self.subTest(scenario=scenario), patch.object(
+                verify, 'run', side_effect=replies
+            ) as run, patch.object(verify.time, 'sleep'):
+                if succeeds:
+                    verify.validate_ticket(target)
+                else:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        verify.validate_ticket(target)
+                self.assertEqual(run.call_count, len(replies))
 
 
 if __name__ == '__main__':

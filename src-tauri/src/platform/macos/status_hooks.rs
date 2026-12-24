@@ -119,7 +119,7 @@ pub(crate) fn forward(event: &str) -> Option<()> {
 mod tests {
     use super::*;
     #[test]
-    fn status_events_exclude_tool_input() {
+    fn status_hooks_limit_event_data_and_manage_only_owned_files() {
         let value = decode(
             "CopilotUserPromptSubmit",
             br#"{"session_id":"session-1","hook_event_name":"UserPromptSubmit","prompt":"private"}"#,
@@ -138,9 +138,7 @@ mod tests {
             .unwrap()["index"],
             1
         );
-    }
-    #[test]
-    fn installers_operate_only_on_owned_files() {
+
         for tool in [
             "copilot",
             "pi",

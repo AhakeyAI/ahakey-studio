@@ -465,52 +465,52 @@ mod tests {
         }
     }
     #[test]
-    fn install_repair_remove_preserve_other_hooks_and_metadata() {
-        let dir = tempfile::tempdir().unwrap();
-        let i = setup(dir.path());
-        let user = json!({"description":"my config","hooks":{"Stop":[{"hooks":[{"type":"command","command":"my-hook"}]}]}});
-        atomic(&i.config(), &serde_json::to_vec(&user).unwrap(), false).unwrap();
-        assert!(i.run(Action::Install).unwrap().installed);
-        i.run(Action::Install).unwrap();
-        let config = parse(read(&i.config()).unwrap().as_deref()).unwrap();
-        assert_eq!(config["hooks"]["Stop"].as_array().unwrap().len(), 2);
-        fs::write(&i.source, b"updated binary").unwrap();
-        assert!(i.run(Action::Status).unwrap().needs_repair);
-        assert!(!i.run(Action::Install).unwrap().needs_repair);
-        assert!(!i.run(Action::Remove).unwrap().installed);
-        assert_eq!(parse(read(&i.config()).unwrap().as_deref()).unwrap(), user);
-    }
-    #[test]
-    fn malformed_configs_and_edited_entries_are_preserved() {
-        let dir = tempfile::tempdir().unwrap();
-        let i = setup(dir.path());
-        atomic(&i.config(), b"not json", false).unwrap();
-        assert!(i.run(Action::Install).is_err());
-        assert_eq!(fs::read(i.config()).unwrap(), b"not json");
-        fs::remove_file(i.config()).unwrap();
-        i.run(Action::Install).unwrap();
-        let mut config = parse(read(&i.config()).unwrap().as_deref()).unwrap();
-        config["hooks"]["Stop"][0]["hooks"][0]["command"] = json!("user-edited-hook");
-        atomic(&i.config(), &serde_json::to_vec(&config).unwrap(), false).unwrap();
-        assert!(i.run(Action::Status).unwrap().needs_repair);
-        i.run(Action::Remove).unwrap();
-        assert_eq!(
-            parse(read(&i.config()).unwrap().as_deref()).unwrap()["hooks"]["Stop"][0]["hooks"][0]["command"],
-            "user-edited-hook"
-        );
-    }
-    #[test]
-    fn status_and_remove_do_not_create_global_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let i = setup(dir.path());
-        assert!(!i.run(Action::Status).unwrap().installed);
-        assert!(!i.home.exists());
-        i.run(Action::Remove).unwrap();
-        assert!(!i.config().exists());
-    }
+    fn tool_hook_lifecycle_preserves_foreign_entries_and_rejects_malformed_configs() {
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let i = setup(dir.path());
+            assert!(!i.run(Action::Status).unwrap().installed);
+            assert!(!i.home.exists());
+            i.run(Action::Remove).unwrap();
+            assert!(!i.config().exists());
+        }
 
-    #[test]
-    fn claude_and_cursor_round_trip_preserve_user_settings() {
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let i = setup(dir.path());
+            let user = json!({"description":"my config","hooks":{"Stop":[{"hooks":[{"type":"command","command":"my-hook"}]}]}});
+            atomic(&i.config(), &serde_json::to_vec(&user).unwrap(), false).unwrap();
+            assert!(i.run(Action::Install).unwrap().installed);
+            i.run(Action::Install).unwrap();
+            let config = parse(read(&i.config()).unwrap().as_deref()).unwrap();
+            assert_eq!(config["hooks"]["Stop"].as_array().unwrap().len(), 2);
+            fs::write(&i.source, b"updated binary").unwrap();
+            assert!(i.run(Action::Status).unwrap().needs_repair);
+            assert!(!i.run(Action::Install).unwrap().needs_repair);
+            assert!(!i.run(Action::Remove).unwrap().installed);
+            assert_eq!(parse(read(&i.config()).unwrap().as_deref()).unwrap(), user);
+        }
+
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let i = setup(dir.path());
+            atomic(&i.config(), b"not json", false).unwrap();
+            assert!(i.run(Action::Install).is_err());
+            assert_eq!(fs::read(i.config()).unwrap(), b"not json");
+            fs::remove_file(i.config()).unwrap();
+            i.run(Action::Install).unwrap();
+            let mut config = parse(read(&i.config()).unwrap().as_deref()).unwrap();
+            config["hooks"]["Stop"][0]["hooks"][0]["command"] = json!("user-edited-hook");
+            atomic(&i.config(), &serde_json::to_vec(&config).unwrap(), false).unwrap();
+            assert!(i.run(Action::Status).unwrap().needs_repair);
+            i.run(Action::Remove).unwrap();
+            assert_eq!(
+                parse(read(&i.config()).unwrap().as_deref()).unwrap()["hooks"]["Stop"][0]["hooks"]
+                    [0]["command"],
+                "user-edited-hook"
+            );
+        }
+
         for tool in [Tool::Claude, Tool::Cursor] {
             let dir = tempfile::tempdir().unwrap();
             let mut i = setup(dir.path());
@@ -544,55 +544,53 @@ mod tests {
                 user
             );
         }
-    }
 
-    #[test]
-    fn kimi_round_trip_preserves_comments_settings_and_foreign_hooks() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut i = setup(dir.path());
-        i.tool = Tool::Kimi;
-        let original = "# Personal config\ndefault_permission_mode = 'default'\n\n[[hooks]]\n# Keep this hook\nevent = 'Stop'\ncommand = 'user-hook'\ntimeout = 10\n\n[model]\nname = 'my-model'\n";
-        atomic(&i.config(), original.as_bytes(), false).unwrap();
-        let before: Value = toml_edit::de::from_str(original).unwrap();
-        assert!(i.run(Action::Install).unwrap().installed);
-        assert!(!i.run(Action::Install).unwrap().needs_repair);
-        let configured = i
-            .parse_config(read(&i.config()).unwrap().as_deref())
-            .unwrap();
-        assert_eq!(configured["hooks"]["Stop"].as_array().unwrap().len(), 2);
-        assert!(
-            configured["hooks"]["PermissionRequest"][0]["command"]
-                .as_str()
-                .unwrap()
-                .contains("--tool kimi")
-        );
-        i.run(Action::Remove).unwrap();
-        let after = fs::read_to_string(i.config()).unwrap();
-        assert!(after.contains("# Personal config"));
-        assert!(after.contains("# Keep this hook"));
-        assert_eq!(toml_edit::de::from_str::<Value>(&after).unwrap(), before);
-    }
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let mut i = setup(dir.path());
+            i.tool = Tool::Kimi;
+            let original = "# Personal config\ndefault_permission_mode = 'default'\n\n[[hooks]]\n# Keep this hook\nevent = 'Stop'\ncommand = 'user-hook'\ntimeout = 10\n\n[model]\nname = 'my-model'\n";
+            atomic(&i.config(), original.as_bytes(), false).unwrap();
+            let before: Value = toml_edit::de::from_str(original).unwrap();
+            assert!(i.run(Action::Install).unwrap().installed);
+            assert!(!i.run(Action::Install).unwrap().needs_repair);
+            let configured = i
+                .parse_config(read(&i.config()).unwrap().as_deref())
+                .unwrap();
+            assert_eq!(configured["hooks"]["Stop"].as_array().unwrap().len(), 2);
+            assert!(
+                configured["hooks"]["PermissionRequest"][0]["command"]
+                    .as_str()
+                    .unwrap()
+                    .contains("--tool kimi")
+            );
+            i.run(Action::Remove).unwrap();
+            let after = fs::read_to_string(i.config()).unwrap();
+            assert!(after.contains("# Personal config"));
+            assert!(after.contains("# Keep this hook"));
+            assert_eq!(toml_edit::de::from_str::<Value>(&after).unwrap(), before);
+        }
 
-    #[test]
-    fn invalid_kimi_and_edited_cursor_hooks_are_not_overwritten() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut i = setup(dir.path());
-        i.tool = Tool::Kimi;
-        atomic(&i.config(), b"[broken", false).unwrap();
-        assert!(i.run(Action::Install).is_err());
-        assert_eq!(fs::read(i.config()).unwrap(), b"[broken");
-        i.tool = Tool::Cursor;
-        i.run(Action::Install).unwrap();
-        let mut config = parse(read(&i.config()).unwrap().as_deref()).unwrap();
-        config["hooks"]["stop"][0]["timeout"] = json!(99);
-        atomic(&i.config(), &serde_json::to_vec(&config).unwrap(), false).unwrap();
-        let original = fs::read(i.config()).unwrap();
-        assert!(i.run(Action::Install).is_err());
-        assert_eq!(fs::read(i.config()).unwrap(), original);
-        i.run(Action::Remove).unwrap();
-        assert_eq!(
-            parse(read(&i.config()).unwrap().as_deref()).unwrap()["hooks"]["stop"][0]["timeout"],
-            99
-        );
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let mut i = setup(dir.path());
+            i.tool = Tool::Kimi;
+            atomic(&i.config(), b"[broken", false).unwrap();
+            assert!(i.run(Action::Install).is_err());
+            assert_eq!(fs::read(i.config()).unwrap(), b"[broken");
+            i.tool = Tool::Cursor;
+            i.run(Action::Install).unwrap();
+            let mut config = parse(read(&i.config()).unwrap().as_deref()).unwrap();
+            config["hooks"]["stop"][0]["timeout"] = json!(99);
+            atomic(&i.config(), &serde_json::to_vec(&config).unwrap(), false).unwrap();
+            let original = fs::read(i.config()).unwrap();
+            assert!(i.run(Action::Install).is_err());
+            assert_eq!(fs::read(i.config()).unwrap(), original);
+            i.run(Action::Remove).unwrap();
+            assert_eq!(
+                parse(read(&i.config()).unwrap().as_deref()).unwrap()["hooks"]["stop"][0]["timeout"],
+                99
+            );
+        }
     }
 }
