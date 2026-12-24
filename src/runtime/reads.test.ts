@@ -16,7 +16,7 @@ const accepted = {
   maxAttempts: 1,
   errorCode: null,
 };
-it("cancels only the original request even when leaving before admission", async () => {
+it("tracks cancellation by generation, request and device across late responses", async () => {
   setReadSupport(2, true);
   const read = beginConfigurationRead(2, "keyboard", () =>
     Promise.resolve(accepted),
@@ -41,37 +41,38 @@ it("cancels only the original request even when leaving before admission", async
     status: "completed",
   });
   expect(canCancelRead()).toBe(false);
-});
-it("discards a late reply and leaves older Runtime requests unchanged", async () => {
-  setReadSupport(2, true);
-  const read = trackDeviceRead(2, "keyboard", async (id) => id);
-  await cancelReads();
-  await expect(read).rejects.toMatchObject({ code: "READ_CANCELLED" });
-  setReadSupport(3, false);
-  await expect(
-    trackDeviceRead(3, "keyboard", async (id) => id),
-  ).resolves.toBeUndefined();
-  expect(canCancelRead()).toBe(false);
-});
 
-it("waits for the previous keyboard's cancellation before the next read", async () => {
-  setReadSupport(5, true);
-  let release!: () => void;
-  invoke.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        release = resolve;
-      }),
-  );
-  await beginConfigurationRead(5, "x1", async () => accepted);
-  const closing = cancelReads();
-  const read = vi.fn(async () => "next");
-  const pending = trackDeviceRead(5, "x1", read);
-  await expect(trackDeviceRead(5, "other", async () => "other")).resolves.toBe(
-    "other",
-  );
-  expect(read).not.toHaveBeenCalled();
-  release();
-  await closing;
-  await expect(pending).resolves.toBe("next");
+  {
+    setReadSupport(2, true);
+    const read = trackDeviceRead(2, "keyboard", async (id) => id);
+    await cancelReads();
+    await expect(read).rejects.toMatchObject({ code: "READ_CANCELLED" });
+    setReadSupport(3, false);
+    await expect(
+      trackDeviceRead(3, "keyboard", async (id) => id),
+    ).resolves.toBeUndefined();
+    expect(canCancelRead()).toBe(false);
+  }
+
+  {
+    setReadSupport(5, true);
+    let release!: () => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    await beginConfigurationRead(5, "x1", async () => accepted);
+    const closing = cancelReads();
+    const read = vi.fn(async () => "next");
+    const pending = trackDeviceRead(5, "x1", read);
+    await expect(
+      trackDeviceRead(5, "other", async () => "other"),
+    ).resolves.toBe("other");
+    expect(read).not.toHaveBeenCalled();
+    release();
+    await closing;
+    await expect(pending).resolves.toBe("next");
+  }
 });

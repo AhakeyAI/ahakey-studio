@@ -30,7 +30,7 @@ export type Harness = {
   componentReads: { deviceId: string; target: ReadTarget }[];
   holdComponentRead(): void;
   finishComponentRead(errorCode?: string): void;
-  replaceComponentRead(): void;
+  interruptComponentRead(outcome: "cancelled" | "replaced"): void;
   requests: KeymapRequest[];
   leverEdits: LeverEdit[];
   completeLever(verified?: boolean): void;
@@ -494,12 +494,18 @@ export async function installRuntime(
           componentBefore = null;
           publish();
         },
-        replaceComponentRead() {
-          state.document.read = {
-            ...state.document.read!,
-            requestId: "someone-elses-read",
-            status: "completed",
-          };
+        interruptComponentRead(outcome) {
+          const read = state.document.read;
+          if (read?.status !== "reading")
+            throw new Error("No pending component read");
+          state.document.read =
+            outcome === "cancelled"
+              ? { ...read, status: "cancelled" }
+              : {
+                  ...read,
+                  requestId: "someone-elses-read",
+                  status: "completed",
+                };
           view.configurationEpochs["mock-x1"] = crypto.randomUUID();
           publish();
         },
