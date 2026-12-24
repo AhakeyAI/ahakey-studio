@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import plistlib
 import signal
+import shutil
 import subprocess
 import tempfile
 import time
@@ -29,8 +30,17 @@ def write_json(path,value):
     temporary.replace(path)
 with tempfile.TemporaryDirectory(prefix='ahakey-service-smoke-') as temporary:
     directory=Path(temporary)
+    # launchd may not read the development checkout under Documents. Test a
+    # self-contained deployment in the same private directory as the mock job.
+    binaries=directory/'bin'
+    binaries.mkdir(mode=0o700)
+    monitor=runtime.with_name('ahakey-input-monitor')
+    for binary in (supervisor,runtime,monitor):
+        shutil.copy2(binary,binaries/binary.name)
+    test_supervisor=binaries/supervisor.name
+    test_runtime=binaries/runtime.name
     def control(action):
-        result=subprocess.run([str(probe),action,str(directory),str(runtime),str(supervisor)],capture_output=True,text=True,check=True,timeout=55)
+        result=subprocess.run([str(probe),action,str(directory),str(test_runtime),str(test_supervisor)],stdout=subprocess.PIPE,text=True,check=True,timeout=55)
         return json.loads(result.stdout)
     try:
         control('open')
@@ -83,7 +93,9 @@ with tempfile.TemporaryDirectory(prefix='ahakey-service-smoke-') as temporary:
         service=directory/'service'
         if service.exists():
             write_json(service/'stop.json',{'requestedAtMs':0})
-            try:control('stop')
+            try:
+                if control('status')['phase'] in ('starting','running','backoff'):
+                    control('stop')
             except subprocess.SubprocessError:pass
             if (service/'session.plist').exists():
                 label=plistlib.loads((service/'session.plist').read_bytes())['Label']

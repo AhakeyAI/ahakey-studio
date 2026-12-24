@@ -14,6 +14,7 @@ pub enum SettingsPane {
     Microphone,
     SpeechRecognition,
     Accessibility,
+    TerminalAccessibility,
     Dictation,
     Siri,
 }

@@ -9,6 +9,10 @@ pub struct InputSettings {
     pub enabled: bool,
     pub active: Option<bool>,
     pub available: bool,
+    #[cfg(target_os = "macos")]
+    pub guide_error: Option<String>,
+    #[cfg(target_os = "macos")]
+    pub terminal_accessibility: bool,
     pub editable: bool,
     pub mock: bool,
 }

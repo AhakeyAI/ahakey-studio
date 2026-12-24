@@ -1,5 +1,6 @@
 //! macOS-only host integrations, registered once during Tauri setup.
 pub(crate) mod island;
+pub(crate) mod permissions;
 pub(crate) mod release;
 mod service;
 pub(crate) mod status_hooks;
@@ -37,7 +38,7 @@ pub(crate) fn settings_url(pane: &SettingsPane) -> Option<&'static str> {
         SettingsPane::SpeechRecognition => {
             "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
         }
-        SettingsPane::Accessibility => {
+        SettingsPane::Accessibility | SettingsPane::TerminalAccessibility => {
             "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
         }
         SettingsPane::InputMonitoring => {
@@ -94,6 +95,15 @@ pub(crate) fn on_event(app: &AppHandle, event: &RunEvent) {
     match event {
         RunEvent::ExitRequested { api, .. } if unsafe { studio_firmware_busy() } => {
             api.prevent_exit()
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Focused(true),
+            ..
+        } if label == "main" => {
+            if let Some(bridge) = app.try_state::<crate::RuntimeBridge>() {
+                permissions::refresh(&bridge.client);
+            }
         }
         RunEvent::Reopen { .. } => {
             if let Err(error) = tray::show_main(app) {

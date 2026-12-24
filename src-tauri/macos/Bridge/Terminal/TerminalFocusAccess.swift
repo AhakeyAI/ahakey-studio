@@ -65,10 +65,9 @@ final class TerminalFocusAccess {
         observer = nil; target = nil; window = nil; changed = nil
     }
     func authorize(_ target: TerminalForegroundSource.Target?) async -> Bool {
-        if !AXIsProcessTrusted() {
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            guard AXIsProcessTrustedWithOptions(options) else { return false }
-        }
+        // Accessibility is handled by the Studio.app drag guide. This action
+        // is exclusively for the separate macOS Automation permission.
+        guard AXIsProcessTrusted() else { return false }
         guard let target, target.instance.isAlive else { return false }
         return await TerminalSelectionQuery.requestAuthorization(processID: target.instance.pid, provider: target.provider)
     }

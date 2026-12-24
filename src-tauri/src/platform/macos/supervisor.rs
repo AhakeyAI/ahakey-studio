@@ -200,6 +200,8 @@ pub async fn run(config_path: PathBuf) -> io::Result<()> {
         }
         // Explicit discovery overrides inherited overrides; no --parent-stdin in the background owner.
         command.env_remove("AHAKEY_RUNTIME_DISCOVERY");
+        // Studio owns the drag-to-authorize flow. Keep standalone Runtime prompts intact.
+        command.env("AHAKEY_STUDIO_PERMISSION_GUIDE", "1");
         let spawned = command.spawn();
         let outcome = match spawned {
             Ok(mut child) => {

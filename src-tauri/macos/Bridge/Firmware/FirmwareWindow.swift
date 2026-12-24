@@ -138,5 +138,6 @@ public func openFirmware() {
 }
 @_cdecl("studio_firmware_busy")
 public func firmwareBusy()->Bool {
-    FirmwareFlashActivity.shared.preventsApplicationTermination
+    if Thread.isMainThread { return FirmwareFlashActivity.shared.preventsApplicationTermination }
+    return DispatchQueue.main.sync { FirmwareFlashActivity.shared.preventsApplicationTermination }
 }

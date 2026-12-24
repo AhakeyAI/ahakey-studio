@@ -26,6 +26,40 @@ pub struct ManagedService {
     mock: bool,
     label: String,
 }
+fn check_restart(snapshot: &runtime_client::Snapshot, instance: &str) -> Result<(), ClientError> {
+    if snapshot.instance_id != instance {
+        return Err(failure("后台连接已变化，请重新核对后再启用。"));
+    }
+    if !snapshot.input.as_ref().is_some_and(|i| {
+        i.permission == "granted" && matches!(i.status.as_str(), "disabled" | "error")
+    }) {
+        return Err(failure("请确认输入监控已授权，并核对当前监听状态。"));
+    }
+    let voice_busy = snapshot.voice.as_ref().is_some_and(|v| {
+        v["pressPending"] == true
+            || matches!(
+                v["status"].as_str(),
+                Some("recording" | "finalizing" | "processing" | "inserting")
+            )
+    });
+    let approval = snapshot.hooks.as_ref().is_some_and(|h| {
+        h["approvals"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|a| a["decision"] == "pending"))
+            || h["learning"].is_string()
+    });
+    if voice_busy
+        || approval
+        || snapshot
+            .operations
+            .iter()
+            .any(|op| matches!(op.status.as_str(), "accepted" | "running"))
+    {
+        return Err(failure("请等待当前语音、设备操作或审批结束，再重试。"));
+    }
+    Ok(())
+}
+
 fn failure(message: &str) -> ClientError {
     ClientError::new("SERVICE_ERROR", message)
 }
@@ -84,6 +118,30 @@ impl ManagedService {
             Err(_) => Err(failure("无法读取后台偏好。")),
         }
     }
+    /// Only offer our session's signed launchd owner, never the UI or a path supplied by the WebView.
+    pub(crate) fn permission_target(&self) -> Result<&Path, ClientError> {
+        if self.mock {
+            return Err(failure("模拟模式无需为后台组件授权。"));
+        }
+        if !self.directory.exists()
+            || !supervisor::supervisor_alive(&self.directory).unwrap_or(false)
+        {
+            return Err(failure(
+                "请先启动 Studio 后台。使用独立 Runtime 时，请为其实际启动程序授权。",
+            ));
+        }
+        let cfg = supervisor::load_config(&self.directory.join("config.json"))
+            .map_err(|_| failure("无法确认正在运行的后台组件。"))?;
+        if cfg.mock || cfg.runtime_binary != self.runtime || cfg.discovery_path != self.discovery {
+            return Err(failure(
+                "当前后台来自其他安装位置，请从启动它的 Studio 授权。",
+            ));
+        }
+        if !self.supervisor.is_file() {
+            return Err(failure("未找到配套的后台组件，请重新安装完整的 Studio。"));
+        }
+        Ok(&self.supervisor)
+    }
     pub async fn input_settings(&self) -> Result<InputSettings, ClientError> {
         let status = self.status().await?;
         let preferences = self.preferences()?;
@@ -106,17 +164,29 @@ impl ManagedService {
                 .runtime
                 .with_file_name("ahakey-input-monitor")
                 .is_file(),
+            guide_error: self.permission_target().err().map(|e| e.message),
+            terminal_accessibility: super::permissions::terminal_trusted(),
             editable: status.phase != "external",
             mock: self.mock,
         })
     }
-    pub async fn set_input_monitor(&self, enabled: bool) -> Result<InputSettings, ClientError> {
+    fn lock_manager(&self) -> Result<std::fs::File, ClientError> {
         supervisor::private_directory(&self.directory)
-            .map_err(|_| failure("无法访问后台偏好目录。"))?;
+            .map_err(|_| failure("后台服务目录无法访问。"))?;
         let lock = supervisor::private_file(&self.directory.join("manager.lock"))
             .map_err(|_| failure("无法锁定服务操作。"))?;
         lock.try_lock_exclusive()
             .map_err(|_| failure("另一项后台服务操作正在进行。"))?;
+        Ok(lock)
+    }
+
+    pub async fn set_input_monitor(&self, enabled: bool) -> Result<InputSettings, ClientError> {
+        let _lock = self.lock_manager()?;
+        self.save_input_locked(enabled).await?;
+        self.input_settings().await
+    }
+
+    async fn save_input_locked(&self, enabled: bool) -> Result<(), ClientError> {
         let current = self.input_settings().await?;
         if !current.editable {
             return Err(ClientError::new(
@@ -136,8 +206,28 @@ impl ManagedService {
                 input_monitor: enabled,
             },
         )
-        .map_err(|_| failure("无法保存输入观察设置，本次设置未应用。"))?;
-        self.input_settings().await
+        .map_err(|_| failure("无法保存输入观察设置，本次设置未应用。"))
+    }
+
+    // Hold the same lock across save / stop / start. Closing the UI cannot strand
+    // the service between two separate WebView requests.
+    pub(crate) async fn activate_input(&self, instance: &str) -> Result<(), ClientError> {
+        let _lock = self.lock_manager()?;
+        self.permission_target()?;
+        let current = runtime_client::inspect_path(&self.discovery).await?;
+        check_restart(&current.snapshot, instance)?;
+        if unsafe { super::studio_firmware_busy() } {
+            return Err(failure("请等待固件更新完成后再重试。"));
+        }
+        self.save_input_locked(true).await?;
+        self.stop_locked().await?;
+        let status = self.start_locked(true).await?;
+        if !matches!(status.phase.as_str(), "running" | "starting") {
+            return Err(failure(
+                "后台未能重新启动，请到系统与权限中核对并恢复 Runtime。",
+            ));
+        }
+        Ok(())
     }
     pub async fn status(&self) -> Result<Status, ClientError> {
         let mut previous = None;
@@ -169,12 +259,10 @@ impl ManagedService {
         Ok(previous.unwrap_or_else(|| Status::new("unmanaged", 0, None, "Runtime 尚未运行。")))
     }
     pub async fn start(&self, recover: bool) -> Result<Status, ClientError> {
-        supervisor::private_directory(&self.directory)
-            .map_err(|_| failure("无法创建私有后台服务目录。"))?;
-        let lock = supervisor::private_file(&self.directory.join("manager.lock"))
-            .map_err(|_| failure("无法锁定服务操作。"))?;
-        lock.try_lock_exclusive()
-            .map_err(|_| failure("另一项后台服务操作正在进行。"))?;
+        let _lock = self.lock_manager()?;
+        self.start_locked(recover).await
+    }
+    async fn start_locked(&self, recover: bool) -> Result<Status, ClientError> {
         if supervisor::supervisor_alive(&self.directory)
             .map_err(|_| failure("无法核对后台管理进程。"))?
         {
@@ -282,12 +370,10 @@ impl ManagedService {
         Err(failure("后台管理进程未能启动，请手动恢复。"))
     }
     pub async fn stop(&self) -> Result<Status, ClientError> {
-        supervisor::private_directory(&self.directory)
-            .map_err(|_| failure("后台服务目录无法访问。"))?;
-        let lock = supervisor::private_file(&self.directory.join("manager.lock"))
-            .map_err(|_| failure("无法锁定服务操作。"))?;
-        lock.try_lock_exclusive()
-            .map_err(|_| failure("另一项后台服务操作正在进行。"))?;
+        let _lock = self.lock_manager()?;
+        self.stop_locked().await
+    }
+    async fn stop_locked(&self) -> Result<Status, ClientError> {
         let alive = supervisor::supervisor_alive(&self.directory)
             .map_err(|_| failure("无法核对后台管理进程。"))?;
         if !alive {
@@ -347,6 +433,57 @@ pub fn session_plist(label: &str, binary: &Path, config: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restart_requires_matching_idle_instance_and_authorization() {
+        let mut snapshot: runtime_client::Snapshot = serde_json::from_value(serde_json::json!({
+            "instanceId":"a", "sequence":"1","devices":[], "operations":[],
+            "input":{"status":"disabled","permission":"granted","devices":[]}
+        }))
+        .unwrap();
+        assert!(check_restart(&snapshot, "b").is_err());
+        assert!(check_restart(&snapshot, "a").is_ok());
+        snapshot.voice = Some(serde_json::json!({"status":"recording"}));
+        assert!(check_restart(&snapshot, "a").is_err());
+        snapshot.voice = None;
+        snapshot.hooks = Some(serde_json::json!({"approvals":[{"decision":"pending"}]}));
+        assert!(check_restart(&snapshot, "a").is_err());
+        snapshot.hooks = None;
+        snapshot.input.as_mut().unwrap().permission = "denied".into();
+        assert!(check_restart(&snapshot, "a").is_err());
+    }
+    #[test]
+    fn permission_file_belongs_to_the_running_installation() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("session");
+        let owner = root.path().join("ahakey-runtime-supervisor");
+        let binary = root.path().join("ahakey-runtime-rust");
+        let discovery = root.path().join("discovery.json");
+        let service = ManagedService::new(
+            dir.clone(),
+            discovery.clone(),
+            binary.clone(),
+            owner.clone(),
+            false,
+        );
+        supervisor::private_directory(&dir).unwrap();
+        std::fs::write(&owner, b"owner").unwrap();
+        std::fs::write(&binary, b"runtime").unwrap();
+        let mut config = Config {
+            runtime_binary: binary,
+            discovery_path: discovery,
+            input_monitor: false,
+            mock: false,
+        };
+        supervisor::atomic_json(&dir.join("config.json"), &config).unwrap();
+        assert!(service.permission_target().is_err());
+        let lock = supervisor::private_file(&dir.join("supervisor.lock")).unwrap();
+        lock.try_lock_exclusive().unwrap();
+        assert_eq!(service.permission_target().unwrap(), owner);
+        config.runtime_binary = root.path().join("another-runtime");
+        std::fs::write(&config.runtime_binary, b"unrelated").unwrap();
+        supervisor::atomic_json(&dir.join("config.json"), &config).unwrap();
+        assert!(service.permission_target().is_err());
+    }
     #[test]
     fn session_job_is_one_shot_and_escapes_paths() {
         let text = session_plist(

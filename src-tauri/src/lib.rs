@@ -409,9 +409,40 @@ async fn runtime_set_input_monitor(
     bridge.service.set_input_monitor(enabled).await
 }
 
+#[cfg(target_os = "macos")]
 #[tauri::command]
-async fn system_open_settings(pane: system::SettingsPane) -> Result<(), ClientError> {
-    system::open_settings(pane).await
+async fn runtime_activate_input(
+    instance_id: String,
+    bridge: State<'_, RuntimeBridge>,
+) -> Result<(), ClientError> {
+    bridge.service.activate_input(&instance_id).await?;
+    *bridge.service_error.lock().unwrap() = None;
+    Ok(())
+}
+
+#[tauri::command]
+async fn system_open_settings(
+    pane: system::SettingsPane,
+    _bridge: State<'_, RuntimeBridge>,
+) -> Result<(), ClientError> {
+    #[cfg(target_os = "macos")]
+    let guide = match pane {
+        system::SettingsPane::InputMonitoring | system::SettingsPane::Accessibility => Some((
+            _bridge.service.permission_target()?,
+            matches!(pane, system::SettingsPane::InputMonitoring),
+        )),
+        _ => None,
+    };
+    #[cfg(target_os = "macos")]
+    let terminal = matches!(pane, system::SettingsPane::TerminalAccessibility);
+    system::open_settings(pane).await?;
+    #[cfg(target_os = "macos")]
+    if let Some((target, input)) = guide {
+        platform::permissions::show(target, &_bridge.client, input)?;
+    } else if terminal {
+        platform::permissions::show_terminal();
+    }
+    Ok(())
 }
 
 pub fn run() {
@@ -513,6 +544,8 @@ pub fn run() {
             runtime_service_stop,
             system_open_settings,
             runtime_input_settings,
+            #[cfg(target_os = "macos")]
+            runtime_activate_input,
             runtime_set_input_monitor
         ])
         .build(tauri::generate_context!())
