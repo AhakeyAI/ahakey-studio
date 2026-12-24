@@ -167,24 +167,21 @@ pub(crate) fn show_terminal() {
 mod tests {
     use super::*;
     #[test]
-    fn delayed_denial_cannot_close_the_guide_with_a_cached_grant() {
-        let mut last = None;
-        let mut view = json!({"available":true,"accessibility":true,"permissionRevision":7});
-        for _ in 0..3 {
-            assert_eq!(next_paste(&mut last, Some(&view)), Access::Checking);
+    fn monitor_and_paste_access_require_fresh_native_permission() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../../../capabilities/default.json")).unwrap();
+        let permissions = capability["permissions"].as_array().unwrap();
+        for command in [
+            "runtime-input-settings",
+            "runtime-set-input-monitor",
+            "runtime-activate-input",
+        ] {
+            assert!(
+                permissions.contains(&json!(format!("allow-{command}"))),
+                "main window must grant {command}"
+            );
         }
-        view["permissionRevision"] = json!(8);
-        view["accessibility"] = json!(false);
-        assert_eq!(next_paste(&mut last, Some(&view)), Access::Pending);
-        view["permissionRevision"] = json!(9);
-        view["accessibility"] = json!(true);
-        assert_eq!(next_paste(&mut last, Some(&view)), Access::Granted);
-        assert_eq!(next_paste(&mut last, Some(&view)), Access::Checking);
-        assert_eq!(next_paste(&mut last, None), Access::Unavailable);
-    }
 
-    #[test]
-    fn require_a_live_permission_report_not_a_drop_or_a_keyboard() {
         let mut listener = InputState {
             status: "disabled".into(),
             permission: "unknown".into(),
@@ -212,5 +209,19 @@ mod tests {
             paste_access(Some(&json!({"available":true,"accessibility":true}))),
             Access::Granted
         );
+
+        let mut last = None;
+        let mut view = json!({"available":true,"accessibility":true,"permissionRevision":7});
+        for _ in 0..3 {
+            assert_eq!(next_paste(&mut last, Some(&view)), Access::Checking);
+        }
+        view["permissionRevision"] = json!(8);
+        view["accessibility"] = json!(false);
+        assert_eq!(next_paste(&mut last, Some(&view)), Access::Pending);
+        view["permissionRevision"] = json!(9);
+        view["accessibility"] = json!(true);
+        assert_eq!(next_paste(&mut last, Some(&view)), Access::Granted);
+        assert_eq!(next_paste(&mut last, Some(&view)), Access::Checking);
+        assert_eq!(next_paste(&mut last, None), Access::Unavailable);
     }
 }

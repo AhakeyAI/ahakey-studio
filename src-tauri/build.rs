@@ -44,6 +44,7 @@ fn main() {
             "system_open_settings",
             "runtime_input_settings",
             "runtime_set_input_monitor",
+            "runtime_activate_input",
         ]),
     ))
     .expect("failed to configure Studio permissions");
