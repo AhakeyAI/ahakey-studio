@@ -415,8 +415,8 @@ mod tests {
         Ok(response)
     }
 
-    #[test]
-    fn only_runtime_loopback_endpoints_are_accepted() {
+    #[tokio::test]
+    async fn discovery_requires_authenticated_loopback_and_typed_snapshot() {
         assert!(validate_endpoint("ws://127.0.0.1:54321/").is_ok());
         for endpoint in [
             "ws://example.com:123/",
@@ -429,19 +429,13 @@ mod tests {
         ] {
             assert!(validate_endpoint(endpoint).is_err(), "accepted {endpoint}");
         }
-    }
 
-    #[tokio::test]
-    async fn absent_discovery_is_not_running() {
         let directory = tempfile::tempdir().unwrap();
         let error = inspect_path(&directory.path().join("missing.json"))
             .await
             .unwrap_err();
         assert_eq!(error.code, "NOT_RUNNING");
-    }
 
-    #[tokio::test]
-    async fn authenticates_without_origin_and_returns_only_typed_snapshot() {
         let directory = tempfile::tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let discovery = directory.path().join("discovery.json");
