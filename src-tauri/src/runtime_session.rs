@@ -1,192 +1,55 @@
-//! One persistent native socket owns RPC correlation, ordered events and reconnection.
-//! Requests are never replayed across connections; mutations retain their operation IDs in Studio.
-use crate::runtime_client::{ClientError, Connection, Device, Inspection, Operation, connect_path};
-use futures_util::{SinkExt, StreamExt};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::PathBuf,
-    time::Duration,
+//! Persistent native session. Commands target one connection generation and are never replayed.
+mod commands;
+mod driver;
+mod method;
+mod requests;
+mod view;
+
+pub use driver::Driver;
+pub use requests::{
+    ConfigurationPatch, DescriptionPatch, KeyBinding, KeymapRequest, OledRequest, OledState,
+    OledTarget, ReadTarget,
 };
+pub use view::ClientView;
+
+use crate::runtime_client::ClientError;
+use method::{Effect, Method};
+use serde_json::Value;
+use std::path::PathBuf;
 use tokio::{
     sync::{mpsc, oneshot, watch},
     time::Instant,
 };
-use tokio_tungstenite::tungstenite::Message;
-
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-const HEARTBEAT: Duration = Duration::from_secs(20);
-
-// The Runtime deadlines include the whole series of per-mode BLE reads.
-// A lost observation must never be reported as an uncertain hardware write.
-fn request_limits(method: &str, params: &Value, mutation: bool) -> (Duration, bool) {
-    let action = params["action"].as_str().unwrap_or_default();
-    let seconds = match (method, action) {
-        ("voice.handoff", "prepare" | "verify") => 140,
-        ("voice.initialize", "prepare") => 35,
-        ("voice.initialize", "verify") => 120,
-        ("voice.setup", "prepare") => 140,
-        ("device.control", _) if params["control"]["action"] == "verifyRestore" => 80,
-        ("device.control", _) if params["control"]["action"] == "presentation" => {
-            return (Duration::from_secs(60), true);
-        }
-        _ => return (REQUEST_TIMEOUT, mutation),
-    };
-    (Duration::from_secs(seconds), false)
-}
-#[test]
-fn long_inspection_has_a_read_only_deadline() {
-    for (method, action, limit) in [
-        ("voice.handoff", "prepare", 130),
-        ("voice.initialize", "verify", 110),
-        ("voice.initialize", "prepare", 25),
-    ] {
-        let (timeout, write) = request_limits(method, &json!({"action":action}), true);
-        assert!(timeout > Duration::from_secs(limit) && !write);
-    }
-    assert_eq!(
-        request_limits("voice.handoff", &json!({"action":"apply"}), true),
-        (REQUEST_TIMEOUT, true)
-    );
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClientView {
-    pub status: &'static str,
-    pub generation: u64,
-    pub inspection: Option<Inspection>,
-    pub error: Option<ClientError>,
-    pub configuration_epochs: BTreeMap<String, String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
-pub enum ReadTarget {
-    Brightness {},
-    Key { mode: u8, index: u8 },
-    Lights { mode: u8 },
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct KeymapRequest {
-    pub operation_id: String,
-    pub device_id: String,
-    pub base_token: String,
-    pub mode: u8,
-    pub keys: Vec<KeyBinding>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub voice: Option<Value>,
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct KeyBinding {
-    pub index: u8,
-    pub action: Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub baseline: Option<Value>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ConfigurationPatch {
-    pub operation_id: String,
-    pub device_id: String,
-    pub base_token: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brightness_percent: Option<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brightness_baseline: Option<Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub descriptions: Vec<DescriptionPatch>,
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DescriptionPatch {
-    pub mode: u8,
-    pub index: u8,
-    pub description: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-pub enum OledTarget {
-    ModeDefault { mode: u8 },
-    ModeState { mode: u8, state: OledState },
-    MultiState { state: OledState },
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum OledState {
-    Working,
-    Waiting,
-    Done,
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OledRequest {
-    pub operation_id: String,
-    pub device_id: String,
-    pub base_token: String,
-    pub resource_id: String,
-    pub target: OledTarget,
-}
 
 #[derive(Clone)]
 pub struct RuntimeSession {
     sender: mpsc::Sender<Command>,
     view: watch::Receiver<ClientView>,
 }
-pub struct Driver {
-    path: PathBuf,
-    commands: mpsc::Receiver<Command>,
-    updates: watch::Sender<ClientView>,
-    view: ClientView,
-    serial: u64,
-}
 struct Request {
     method: &'static str,
     params: Value,
     generation: u64,
-    mutation: bool,
-    deadline: Instant,
-    reply: oneshot::Sender<Result<Value, ClientError>>,
+    pending: Pending,
 }
 enum Command {
     Request(Request),
     Reconnect,
 }
 struct Pending {
-    mutation: bool,
+    effect: Effect,
     deadline: Instant,
     reply: oneshot::Sender<Result<Value, ClientError>>,
 }
 
 impl RuntimeSession {
     pub fn new(path: PathBuf) -> (Self, Driver) {
-        let initial = ClientView {
-            status: "connecting",
-            generation: 0,
-            inspection: None,
-            error: None,
-            configuration_epochs: BTreeMap::new(),
-        };
+        let initial = ClientView::connecting();
         let (sender, commands) = mpsc::channel(32);
         let (updates, view) = watch::channel(initial.clone());
         (
             Self { sender, view },
-            Driver {
-                path,
-                commands,
-                updates,
-                view: initial,
-                serial: 0,
-            },
+            Driver::new(path, commands, updates, initial),
         )
     }
     pub fn subscribe(&self) -> watch::Receiver<ClientView> {
@@ -197,596 +60,30 @@ impl RuntimeSession {
             .try_send(Command::Reconnect)
             .map_err(|_| ClientError::new("CLIENT_BUSY", "连接正在恢复，请稍后重试。"))
     }
-    #[cfg(target_os = "macos")]
-    pub(crate) async fn foreground(
-        &self,
-        generation: u64,
-        params: Value,
-    ) -> Result<Value, ClientError> {
-        self.request(generation, "hooks.foreground", params, false)
-            .await
-    }
-    pub async fn hooks(
-        &self,
-        generation: u64,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, ClientError> {
-        let method = match method {
-            "hooks.get" => "hooks.get",
-            "hooks.configure" => "hooks.configure",
-            "hooks.decide" => "hooks.decide",
-            "hooks.select" => "hooks.select",
-            _ => return Err(ClientError::new("INVALID_PARAMS", "未知 AI 联动操作。")),
-        };
-        self.request(generation, method, params, method != "hooks.get")
-            .await
-    }
-    pub async fn voice(
-        &self,
-        generation: u64,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, ClientError> {
-        let method = match method {
-            "voice.get" => "voice.get",
-            "ahatype.get" => "ahatype.get",
-            "ahatype.control" => "ahatype.control",
-            "voice.setup" => "voice.setup",
-            "voice.initialize" => "voice.initialize",
-            "voice.handoff" => "voice.handoff",
-            "voice.configure" => "voice.configure",
-            "voice.control" => "voice.control",
-            "voice.transcript" => "voice.transcript",
-            _ => return Err(ClientError::new("INVALID_PARAMS", "未知语音操作。")),
-        };
-        self.request(
-            generation,
-            method,
-            params,
-            !matches!(method, "voice.get" | "ahatype.get"),
-        )
-        .await
-    }
-    pub async fn configuration(
-        &self,
-        generation: u64,
-        device_id: String,
-    ) -> Result<Value, ClientError> {
-        self.request(
-            generation,
-            "configuration.get",
-            json!({"deviceId":device_id}),
-            false,
-        )
-        .await
-    }
-    pub async fn cancel_read(
-        &self,
-        generation: u64,
-        device_id: String,
-        request_id: String,
-    ) -> Result<Value, ClientError> {
-        self.request(
-            generation,
-            "configuration.cancelRead",
-            json!({"deviceId":device_id,"requestId":request_id}),
-            false,
-        )
-        .await
-    }
-    pub async fn read_component(
-        &self,
-        generation: u64,
-        device_id: String,
-        target: ReadTarget,
-    ) -> Result<Value, ClientError> {
-        self.request(
-            generation,
-            "configuration.readComponent",
-            json!({"deviceId":device_id,"target":target}),
-            false,
-        )
-        .await
-    }
-    pub async fn read_configuration(
-        &self,
-        generation: u64,
-        device_id: String,
-    ) -> Result<Value, ClientError> {
-        self.request(
-            generation,
-            "configuration.read",
-            json!({"deviceId": device_id}),
-            false,
-        )
-        .await
-    }
-    pub async fn scan_devices(&self, generation: u64) -> Result<Value, ClientError> {
-        self.request(generation, "device.scan", json!({}), false)
-            .await
-    }
-    pub async fn edit_brightness(
-        &self,
-        generation: u64,
-        request: ConfigurationPatch,
-    ) -> Result<Value, ClientError> {
-        self.request(generation, "brightness.edit", json!(request), true)
-            .await
-    }
-    pub async fn patch_configuration(
-        &self,
-        generation: u64,
-        request: ConfigurationPatch,
-    ) -> Result<Value, ClientError> {
-        self.request(generation, "configuration.patch", json!(request), true)
-            .await
-    }
-    pub async fn keymap(
-        &self,
-        generation: u64,
-        request: KeymapRequest,
-    ) -> Result<Value, ClientError> {
-        self.request(
-            generation,
-            if request.keys.iter().any(|key| key.baseline.is_some()) {
-                "keymap.edit"
-            } else {
-                "keymap.apply"
-            },
-            json!(request),
-            true,
-        )
-        .await
-    }
-    pub async fn operation(
-        &self,
-        generation: u64,
-        operation_id: String,
-    ) -> Result<Value, ClientError> {
-        self.request(
-            generation,
-            "operation.get",
-            json!({"operationId":operation_id}),
-            false,
-        )
-        .await
-    }
-    pub async fn device_control(
-        &self,
-        generation: u64,
-        request: Value,
-    ) -> Result<Value, ClientError> {
-        let write = !matches!(
-            request["control"]["action"].as_str(),
-            Some("readStandby" | "readLights" | "readRestore" | "verifyRestore")
-        );
-        self.request(generation, "device.control", request, write)
-            .await
-    }
-    pub async fn device_connection(
-        &self,
-        generation: u64,
-        device_id: String,
-        connected: bool,
-    ) -> Result<Value, ClientError> {
-        self.request(
-            generation,
-            if connected {
-                "device.connect"
-            } else {
-                "device.disconnect"
-            },
-            json!({"deviceId":device_id}),
-            false,
-        )
-        .await
-    }
-    pub async fn edit_lever(&self, generation: u64, request: Value) -> Result<Value, ClientError> {
-        self.request(generation, "lever.edit", request, true).await
-    }
-    pub async fn lever(
-        &self,
-        generation: u64,
-        device_id: String,
-        read_id: Option<String>,
-    ) -> Result<Value, ClientError> {
-        self.observe_device(generation, "lever.get", device_id, read_id)
-            .await
-    }
-    pub async fn oled(
-        &self,
-        generation: u64,
-        device_id: String,
-        read_id: Option<String>,
-    ) -> Result<Value, ClientError> {
-        self.observe_device(generation, "oled.get", device_id, read_id)
-            .await
-    }
-    async fn observe_device(
-        &self,
-        generation: u64,
-        method: &'static str,
-        device_id: String,
-        read_id: Option<String>,
-    ) -> Result<Value, ClientError> {
-        let mut params = json!({"deviceId":device_id});
-        if let Some(id) = read_id {
-            params["readId"] = json!(id);
-        }
-        self.request(generation, method, params, false).await
-    }
-    pub async fn edit_oled(&self, generation: u64, request: Value) -> Result<Value, ClientError> {
-        self.request(generation, "oled.edit", request, true).await
-    }
-    pub async fn preview_resource(
-        &self,
-        generation: u64,
-        resource_id: String,
-    ) -> Result<Value, ClientError> {
-        self.request(
-            generation,
-            "resource.preview",
-            json!({"resourceId":resource_id}),
-            false,
-        )
-        .await
-    }
-    pub async fn limit_resource(
-        &self,
-        generation: u64,
-        resource_id: String,
-        max_frames: u16,
-    ) -> Result<Value, ClientError> {
-        self.request(
-            generation,
-            "resource.limitFrames",
-            json!({"resourceId": resource_id, "maxFrames": max_frames}),
-            false,
-        )
-        .await
-    }
-    pub async fn upload_oled(
-        &self,
-        generation: u64,
-        request: OledRequest,
-    ) -> Result<Value, ClientError> {
-        self.request(generation, "oled.upload", json!(request), true)
-            .await
-    }
-    pub async fn control_operation(
-        &self,
-        generation: u64,
-        operation_id: String,
-        resume: bool,
-    ) -> Result<Value, ClientError> {
-        self.request(
-            generation,
-            if resume {
-                "operation.resume"
-            } else {
-                "operation.pause"
-            },
-            json!({"operationId":operation_id}),
-            true,
-        )
-        .await
-    }
     async fn request(
         &self,
         generation: u64,
-        method: &'static str,
+        method: Method,
         params: Value,
-        mutation: bool,
     ) -> Result<Value, ClientError> {
-        let (timeout, mutation) = request_limits(method, &params, mutation);
         let (reply, result) = oneshot::channel();
+        let pending = Pending {
+            effect: method.effect,
+            deadline: Instant::now() + method.timeout,
+            reply,
+        };
         self.sender
             .try_send(Command::Request(Request {
-                method,
+                method: method.name,
                 params,
                 generation,
-                mutation,
-                deadline: Instant::now() + timeout,
-                reply,
+                pending,
             }))
             .map_err(|_| ClientError::new("CLIENT_BUSY", "请求队列已满，请稍后重试。"))?;
-        result
-            .await
-            .map_err(|_| ClientError::disconnected().unknown(mutation))?
+        result.await.map_err(|_| {
+            ClientError::disconnected().unknown(method.effect.may_have_changed_state())
+        })?
     }
-}
-
-impl Driver {
-    fn publish(&self) {
-        self.updates.send_replace(self.view.clone());
-    }
-    fn unavailable(&mut self, error: ClientError) {
-        self.view.status = "reconnecting";
-        self.view.error = Some(error);
-        self.publish();
-    }
-    fn reject_disconnected(request: Request) {
-        let _ = request.reply.send(Err(ClientError::new(
-            "NOT_CONNECTED",
-            "尚未连接 Runtime，本次操作未发送。",
-        )));
-    }
-    pub async fn run(mut self) {
-        let mut delay_ms = 500;
-        loop {
-            self.view.status = if self.view.inspection.is_some() {
-                "reconnecting"
-            } else {
-                "connecting"
-            };
-            self.publish();
-            let path = self.path.clone();
-            let connecting = connect_path(&path);
-            tokio::pin!(connecting);
-            let connected = loop {
-                tokio::select! {
-                    result = &mut connecting => break result,
-                    command = self.commands.recv() => match command {
-                        Some(Command::Request(request)) => Self::reject_disconnected(request),
-                        Some(Command::Reconnect) => {},
-                        None => return,
-                    }
-                }
-            };
-            // Drop the bootstrap future before mutably serving this driver.
-            let result = match connected {
-                Ok(mut connection) => {
-                    delay_ms = 500;
-                    self.view.status = "connected";
-                    self.view.generation += 1;
-                    self.view.inspection = Some(connection.inspection.clone());
-                    self.view.configuration_epochs.clear();
-                    self.view.error = None;
-                    self.publish();
-                    match self.serve(&mut connection).await {
-                        None => return,
-                        Some(error) => error,
-                    }
-                }
-                Err(error) => error,
-            };
-            self.unavailable(result);
-            let delay = tokio::time::sleep(Duration::from_millis(delay_ms));
-            tokio::pin!(delay);
-            loop {
-                tokio::select! {
-                    _ = &mut delay => break,
-                    command = self.commands.recv() => match command {
-                        Some(Command::Request(request)) => Self::reject_disconnected(request),
-                        Some(Command::Reconnect) => { delay_ms = 500; break; },
-                        None => return,
-                    }
-                }
-            }
-            delay_ms = (delay_ms * 2).min(5_000);
-        }
-    }
-
-    async fn serve(&mut self, connection: &mut Connection) -> Option<ClientError> {
-        let mut pending: HashMap<String, Pending> = HashMap::new();
-        let mut heartbeat = Instant::now() + HEARTBEAT;
-        let mut received = Instant::now();
-        let result = loop {
-            let deadline = pending
-                .values()
-                .map(|request| request.deadline)
-                .min()
-                .unwrap_or(heartbeat)
-                .min(heartbeat);
-            tokio::select! {
-                command = self.commands.recv() => match command {
-                    Some(Command::Reconnect) => break Some(ClientError::new("RECONNECTING", "正在重新连接 Runtime。")),
-                    None => break None,
-                    Some(Command::Request(request)) => {
-                        if request.reply.is_closed() { continue; }
-                        if request.generation != self.view.generation {
-                            let _ = request.reply.send(Err(ClientError::new("STALE_CONNECTION", "Runtime 连接已更新，请核对设备状态后重新操作。")));
-                            continue;
-                        }
-                        if request.deadline <= Instant::now() {
-                            let _ = request.reply.send(Err(ClientError::new("QUEUE_TIMEOUT", "请求等待超时，本次操作未发送。")));
-                            continue;
-                        }
-                        if !connection.inspection.methods.iter().any(|method| method == request.method) {
-                            let _ = request.reply.send(Err(ClientError::new("UNSUPPORTED_CAPABILITY", "当前 Runtime 不支持这项操作。")));
-                            continue;
-                        }
-                        self.serial += 1;
-                        let id = format!("studio-{}", self.serial);
-                        let message = json!({"jsonrpc":"2.0","id":id,"method":request.method,"params":request.params});
-                        pending.insert(id, Pending { mutation: request.mutation, deadline: request.deadline, reply: request.reply });
-                        if send(connection, Message::Text(message.to_string().into())).await.is_err() {
-                            break Some(ClientError::disconnected());
-                        }
-                    }
-                },
-                message = connection.socket.next() => {
-                    received = Instant::now();
-                    match message {
-                        Some(Ok(Message::Text(text))) => {
-                            let value: Value = match serde_json::from_str(&text) { Ok(value) => value, Err(_) => break Some(ClientError::protocol()) };
-                            if value["jsonrpc"] != "2.0" { break Some(ClientError::protocol()); }
-                            if let Some(id) = value["id"].as_str() {
-                                if let Some(request) = pending.remove(id) {
-                                    let result = rpc_result(&value).map_err(|error| if error.code == "INVALID_RESPONSE" { error.unknown(request.mutation) } else { error });
-                                    let _ = request.reply.send(result);
-                                }
-                            } else if value["method"] == "runtime.event"
-                                && let Err(error) = self.apply_event(connection, &value["params"]) { break Some(error); }
-                        }
-                        Some(Ok(Message::Ping(_))) => {
-                            if !matches!(tokio::time::timeout(WRITE_TIMEOUT, connection.socket.flush()).await, Ok(Ok(()))) { break Some(ClientError::disconnected()); }
-                        }
-                        Some(Ok(Message::Pong(_))) => {},
-                        Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break Some(ClientError::disconnected()),
-                        _ => break Some(ClientError::protocol()),
-                    }
-                },
-                _ = tokio::time::sleep_until(deadline) => {
-                    let now = Instant::now();
-                    let expired: Vec<_> = pending.iter().filter(|(_, request)| request.deadline <= now).map(|(id, _)| id.clone()).collect();
-                    for id in expired {
-                        let request = pending.remove(&id).unwrap();
-                        let _ = request.reply.send(Err(ClientError::new("REQUEST_TIMEOUT", if request.mutation{"Runtime 响应超时。写入任务请查询原任务结果。"}else{"读取超时，请重新检查设备。"}).unknown(request.mutation)));
-                    }
-                    if now >= heartbeat {
-                        if now.duration_since(received) >= HEARTBEAT * 3 { break Some(ClientError::disconnected()); }
-                        if send(connection, Message::Ping(Vec::new().into())).await.is_err() { break Some(ClientError::disconnected()); }
-                        heartbeat = now + HEARTBEAT;
-                    }
-                }
-            }
-        };
-        for (_, request) in pending {
-            let _ = request.reply.send(Err(ClientError::new(
-                "CONNECTION_LOST",
-                "Runtime 连接中断。写入任务将按原任务 ID 核对结果。",
-            )
-            .unknown(request.mutation)));
-        }
-        // Bounded close; losing Studio's socket never stops or replays a Runtime operation.
-        let _ =
-            tokio::time::timeout(Duration::from_millis(250), connection.socket.close(None)).await;
-        result
-    }
-
-    fn apply_event(&mut self, connection: &Connection, event: &Value) -> Result<(), ClientError> {
-        let inspection = self
-            .view
-            .inspection
-            .as_mut()
-            .ok_or_else(ClientError::protocol)?;
-        if event["instanceId"] != inspection.instance_id
-            || event["subscriptionId"] != connection.subscription_id
-        {
-            return Err(ClientError::new(
-                "STALE_EVENT",
-                "Runtime 状态会话已变化，正在重新同步。",
-            ));
-        }
-        let sequence = event["sequence"]
-            .as_str()
-            .and_then(|value| value.parse::<u64>().ok())
-            .ok_or_else(ClientError::protocol)?;
-        let previous = inspection
-            .snapshot
-            .sequence
-            .parse::<u64>()
-            .map_err(|_| ClientError::protocol())?;
-        if sequence <= previous {
-            return Ok(());
-        }
-        if previous.checked_add(1) != Some(sequence) {
-            return Err(ClientError::new(
-                "EVENT_GAP",
-                "Runtime 状态发生缺口，正在重新获取完整快照。",
-            ));
-        }
-        inspection.snapshot.sequence = sequence.to_string();
-        let kind = event["type"].as_str().ok_or_else(ClientError::protocol)?;
-        match kind {
-            "hooks.changed" => {
-                inspection.snapshot.hooks = Some(event["data"].clone());
-            }
-            "ahatype.changed" => {
-                inspection.snapshot.ahatype = Some(event["data"].clone());
-            }
-            "voice.changed" => {
-                inspection.snapshot.voice = Some(event["data"].clone());
-            }
-
-            "input.changed" => {
-                inspection.snapshot.input = Some(
-                    serde_json::from_value(event["data"].clone())
-                        .map_err(|_| ClientError::protocol())?,
-                );
-            }
-            "discovery.changed" => {
-                inspection.snapshot.discovery = Some(event["data"].clone());
-            }
-            "device.changed" => {
-                let device: Device = serde_json::from_value(event["data"].clone())
-                    .map_err(|_| ClientError::protocol())?;
-                if let Some(current) = inspection
-                    .snapshot
-                    .devices
-                    .iter_mut()
-                    .find(|current| current.device_id == device.device_id)
-                {
-                    *current = device;
-                } else {
-                    inspection.snapshot.devices.push(device);
-                }
-            }
-            "operation.changed" => {
-                let operation: Operation = serde_json::from_value(event["data"].clone())
-                    .map_err(|_| ClientError::protocol())?;
-                if let Some(current) = inspection
-                    .snapshot
-                    .operations
-                    .iter_mut()
-                    .find(|current| current.operation_id == operation.operation_id)
-                {
-                    *current = operation;
-                } else {
-                    inspection.snapshot.operations.push(operation);
-                }
-            }
-            "configuration.changed" | "configuration.invalidated" | "oled.changed" => {
-                let id = event["data"]["deviceId"]
-                    .as_str()
-                    .ok_or_else(ClientError::protocol)?;
-                self.view
-                    .configuration_epochs
-                    .insert(id.to_owned(), sequence.to_string());
-            }
-            _ => return Ok(()), // Unknown events still advance the cursor.
-        }
-        self.publish();
-        Ok(())
-    }
-}
-
-async fn send(connection: &mut Connection, message: Message) -> Result<(), ClientError> {
-    tokio::time::timeout(WRITE_TIMEOUT, connection.socket.send(message))
-        .await
-        .map_err(|_| ClientError::disconnected())?
-        .map_err(|_| ClientError::disconnected())
-}
-
-fn rpc_result(value: &Value) -> Result<Value, ClientError> {
-    if let Some(error) = value.get("error") {
-        let code = error["data"]["code"]
-            .as_str()
-            .filter(|code| {
-                code.len() <= 64 && code.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
-            })
-            .unwrap_or("RPC_FAILED");
-        let message = match code {
-            "CONNECTION_CHANGED" => "设备连接已变化，请重新读取并核对。",
-            "LEVER_CONFLICT" => "拨杆绑定已变化，请核对键盘当前值。",
-            "LEVER_READBACK_MISMATCH" => "写入已应答，但拨杆绑定读回不一致。",
-            "BASE_CONFLICT" => "键盘配置已变化，请重新读取并核对本次修改。",
-            "BUSY" => "设备正在执行其他任务，请等待任务结束。",
-            "DEVICE_NOT_READY" => "键盘尚未就绪，请等待设备连接。",
-            "OPERATION_NOT_FOUND" => "Runtime 中没有找到这个任务，请保留原记录并核对。",
-            "INVALID_PARAMS" => "提交的键位设置无效，请检查键码和宏步骤。",
-            "CAPABILITY_UNVERIFIED" => "尚未核对当前连接的 Voice 路由，请重新读取设备设置。",
-            "UNSUPPORTED_CAPABILITY" => "当前 Runtime 或固件不支持这项操作。",
-            _ => "Runtime 未能执行这项操作。",
-        };
-        return Err(ClientError::new(code, message));
-    }
-    value
-        .get("result")
-        .cloned()
-        .ok_or_else(ClientError::protocol)
 }
 
 #[cfg(test)]

@@ -1,5 +1,9 @@
 use super::*;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::json;
+use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 type ServerSocket = WebSocketStream<TcpStream>;
 
@@ -166,6 +170,19 @@ async fn response_order_sequence_gaps_and_reconnect_without_replay() {
             })
             .await;
             assert_eq!(view.configuration_epochs["x1-test"], "1");
+            let mut view = view;
+            let malformed = event(
+                "instance-a",
+                3,
+                "input.changed",
+                json!({"permission": "denied"}),
+            );
+            assert_eq!(
+                view.apply_event("subscription-a", &malformed["params"])
+                    .unwrap_err()
+                    .code,
+                "INVALID_RESPONSE",
+            );
             assert_eq!(view.inspection.unwrap().snapshot.sequence, "2");
         },
     )
@@ -874,6 +891,33 @@ async fn voice_gestures_consumer_presets_and_transcript_review() {
             },
         ).await;
     }
+
+    // A malformed reply can hide a completed copy, but never makes a read into a write.
+    with_session(
+        async move |socket| {
+            for action in ["read", "copy"] {
+                let request = receive(socket).await;
+                assert_eq!(request["method"], "voice.transcript");
+                assert_eq!(request["params"]["action"], action);
+                send_json(socket, json!({"jsonrpc":"2.0","id":request["id"]})).await;
+            }
+        },
+        async move |client, view| {
+            for (action, unknown) in [("read", false), ("copy", true)] {
+                let error = client
+                    .voice(
+                        view.generation,
+                        "voice.transcript",
+                        json!({"action":action,"id":"session-a"}),
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.code, "INVALID_RESPONSE");
+                assert_eq!(error.outcome_unknown, unknown);
+            }
+        },
+    )
+    .await;
 
     with_session(
         async move |socket| {
