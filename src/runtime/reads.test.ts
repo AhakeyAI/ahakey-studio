@@ -108,3 +108,86 @@ it("tracks cancellation by generation, request and device across late responses"
     expect(canCancelRead()).toBe(false);
   }
 });
+
+it("cancels queued reads locally without blocking the next inspector or cancelling a phantom request", async () => {
+  invoke.mockClear();
+  setReadSupport(7, true);
+  let release!: () => void;
+  invoke.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  await beginConfigurationRead(7, "a", async () => accepted);
+  const first = cancelReads();
+  const admit = vi.fn(async () => accepted);
+  const inspect = vi.fn(async () => "old");
+  const skipped = Promise.allSettled([
+    beginConfigurationRead(7, "a", admit),
+    trackDeviceRead(7, "a", inspect),
+  ]);
+  const again = cancelReads();
+  const last = trackDeviceRead(7, "a", async () => "current");
+  release();
+  const results = await Promise.allSettled([first, again, last]);
+  expect(results).toEqual([
+    { status: "fulfilled", value: undefined },
+    { status: "fulfilled", value: undefined },
+    { status: "fulfilled", value: "current" },
+  ]);
+  expect(await skipped).toMatchObject([
+    {
+      status: "rejected",
+      reason: { code: "READ_CANCELLED", outcomeUnknown: false },
+    },
+    {
+      status: "rejected",
+      reason: { code: "READ_CANCELLED", outcomeUnknown: false },
+    },
+  ]);
+  expect(admit).not.toHaveBeenCalled();
+  expect(inspect).not.toHaveBeenCalled();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(canCancelRead()).toBe(false);
+});
+
+it("does not send queued edits to a replacement connection or misreport an unsent write", async () => {
+  invoke.mockClear();
+  const connection = (connectionId: string) => [
+    { deviceId: "a", connectionState: "ready", information: { connectionId } },
+  ];
+  const request = {
+    deviceId: "a",
+    operationId: "op",
+    baseToken: "old",
+    resourceId: "image",
+    target: { kind: "modeDefault" as const, mode: 1 },
+  };
+  setReadSupport(8, true, connection("old"));
+  await beginConfigurationRead(8, "a", async () => accepted);
+  const closing = cancelReads();
+  const edit = uploadOled(8, request);
+  setReadSupport(8, true, connection("new"));
+  expect(canCancelRead()).toBe(false);
+  await closing;
+  await expect(edit).rejects.toMatchObject({
+    code: "STALE_CONNECTION",
+    outcomeUnknown: false,
+  });
+
+  await beginConfigurationRead(8, "a", async () => accepted);
+  invoke.mockRejectedValueOnce({ code: "TIMEOUT", outcomeUnknown: true });
+  const fail = cancelReads();
+  const blocked = uploadOled(8, request);
+  await expect(fail).rejects.toMatchObject({ code: "TIMEOUT" });
+  await expect(blocked).rejects.toMatchObject({
+    code: "READ_CANCEL_FAILED",
+    outcomeUnknown: false,
+  });
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual([
+    "runtime_cancel_read",
+    "runtime_cancel_read",
+  ]);
+  expect(canCancelRead()).toBe(false);
+});

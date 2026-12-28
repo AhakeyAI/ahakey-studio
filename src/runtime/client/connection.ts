@@ -32,6 +32,7 @@ export function watchRuntime(onUpdate: (view: ClientView) => void): () => void {
         view.generation,
         view.status === "connected" &&
           !!view.inspection?.methods.includes("configuration.cancelRead"),
+        view.inspection?.snapshot.devices,
       );
       onUpdate(view);
     }
