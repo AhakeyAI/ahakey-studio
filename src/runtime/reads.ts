@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "./client/desktop";
 import type { ConfigurationRead } from "./types";
 
 // Only the window that started a read owns cancellation. Writes never enter this set.
@@ -44,7 +44,7 @@ function cancel(read: Read) {
     try {
       const requestId = read.requestId ?? (await read.admission)?.requestId;
       if (requestId && read.generation === supported)
-        await invoke("runtime_cancel_read", {
+        await call("runtime_cancel_read", {
           generation: read.generation,
           deviceId: read.deviceId,
           requestId,
@@ -66,7 +66,17 @@ export function afterCancellations<T>(
         r.generation === generation && r.deviceId === deviceId && r.stopping,
     )
     .map((r) => r.stopping);
-  return pending.length ? Promise.all(pending).then(run) : run();
+  if (!pending.length) return run();
+  return Promise.all(pending).then(() => {
+    // A reconnect may have replaced the Runtime while cancellation was in flight.
+    if (generation !== supported)
+      throw {
+        code: "STALE_CONNECTION",
+        message: "Runtime 已重新连接，请核对后重试。",
+        outcomeUnknown: false,
+      };
+    return run();
+  });
 }
 export async function cancelReads() {
   await Promise.all([...active].map(cancel));

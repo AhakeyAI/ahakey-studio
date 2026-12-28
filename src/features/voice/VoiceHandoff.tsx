@@ -1,25 +1,17 @@
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import type {
-  ClientView,
-  Device,
-  Operation,
-  HandoffSnapshot,
-} from "../../runtime/types";
+import type { ClientView, Device, Operation } from "../../runtime/types";
 import {
   normalizeError,
   describeError,
   readOperation,
+  voiceHandoff,
+  type VoiceHandoffPreview,
+  type VoiceHandoffRequest,
 } from "../../runtime/client";
 import { actionLabel } from "../keymap/ActionEditor";
-import { modeNames } from "../workspace/KeyboardCanvas";
+import { modeNames } from "../workspace/model";
 import { Dialog } from "../../components/Dialog";
 
-type Preview = {
-  deviceId: string;
-  connectionId: string;
-  baseline: HandoffSnapshot;
-};
 type Choice = "local" | "cloud";
 const messages: Record<string, string> = {
   VOICE_HANDOFF_INCOMPLETE: "四个模式尚未完整读取，请重新检查。",
@@ -47,7 +39,7 @@ export function VoiceHandoff({
       ? (voice.preferences.inputDeviceId ?? "")
       : "",
   );
-  const [preview, setPreview] = useState<Preview>();
+  const [preview, setPreview] = useState<VoiceHandoffPreview>();
   const [receipt, setReceipt] = useState<Operation>();
   const storageKey =
     "ahakey.voice-handoff.v1." + encodeURIComponent(device.deviceId);
@@ -143,39 +135,50 @@ export function VoiceHandoff({
   );
   async function request(action: "prepare" | "apply" | "verify") {
     if (!online || busy || pending || missing) return;
-    if (action === "apply" && !canSubmit) return;
+    let params: VoiceHandoffRequest;
+    if (action === "prepare") {
+      params = { action, deviceId: device.deviceId };
+    } else if (action === "verify") {
+      if (!op || !connection) return;
+      params = {
+        action,
+        operationId: op.operationId,
+        connectionId: connection,
+      };
+    } else {
+      if (!canSubmit || !preview) return;
+      params = {
+        action,
+        request: {
+          ...preview,
+          choice,
+          inputDeviceId: input,
+          confirmed: true,
+          operationId: crypto.randomUUID(),
+        },
+      };
+    }
     working(true);
     warn("");
     show(false);
-    const nextId = action === "apply" ? crypto.randomUUID() : undefined;
+    const nextId =
+      params.action === "apply" ? params.request.operationId : undefined;
     if (nextId) {
       track(nextId);
       setReceipt(undefined);
     }
-    const params =
-      action === "prepare"
-        ? { action, deviceId: device.deviceId }
-        : action === "verify"
-          ? { action, operationId: op?.operationId, connectionId: connection }
-          : {
-              action,
-              request: {
-                ...preview,
-                choice,
-                inputDeviceId: input,
-                confirmed: true,
-                operationId: nextId,
-              },
-            };
     setPreview(undefined);
     try {
-      const value = await invoke<Preview | Operation>("runtime_voice", {
-        generation: runtime.generation,
-        method: "voice.handoff",
-        params,
-      });
-      if ("baseline" in value) setPreview(value);
-      else {
+      const value = await voiceHandoff(runtime.generation, params);
+      if ("baseline" in value) {
+        if (
+          action !== "prepare" ||
+          value.connectionId !== connection ||
+          value.deviceId !== device.deviceId
+        )
+          throw new Error("连接已变化，请重新检查。");
+        setPreview(value);
+      } else {
         if (
           value.deviceId !== device.deviceId ||
           value.operationId !== (nextId ?? op?.operationId)

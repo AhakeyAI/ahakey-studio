@@ -1,14 +1,13 @@
 import { useEffect, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { describeError } from "../runtime/client";
-interface ServiceStatus {
-  phase: string;
-  restarts: number;
-  childPid: number | null;
-  updatedAtMs: number;
-  message: string;
-}
+import {
+  describeError,
+  serviceStatus,
+  setServiceRunning,
+  type ServiceStatus,
+} from "../runtime/client";
+
 const phases: Record<string, string> = {
   running: "后台运行中",
   starting: "启动中",
@@ -25,12 +24,12 @@ export function ServicePanel() {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || busy) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const state = await invoke<ServiceStatus>("runtime_service_status");
+        const state = await serviceStatus();
         if (!stopped) {
           setStatus(state);
           setError(null);
@@ -46,17 +45,13 @@ export function ServicePanel() {
       stopped = true;
       clearTimeout(timer);
     };
-  }, []);
+  }, [busy]);
   async function change(start: boolean) {
     setConfirm(false);
     setBusy(true);
     setError(null);
     try {
-      setStatus(
-        await invoke<ServiceStatus>(
-          start ? "runtime_service_start" : "runtime_service_stop",
-        ),
-      );
+      setStatus(await setServiceRunning(start));
     } catch (cause) {
       setError(describeError(cause));
     } finally {

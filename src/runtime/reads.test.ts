@@ -1,3 +1,4 @@
+import { uploadOled } from "./client";
 import { expect, it, vi } from "vitest";
 import {
   beginConfigurationRead,
@@ -8,7 +9,7 @@ import {
   setReadSupport,
 } from "./reads";
 const invoke = vi.hoisted(() => vi.fn().mockResolvedValue({ cancelled: true }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke, isTauri: () => true }));
 const accepted = {
   status: "reading" as const,
   requestId: "first",
@@ -65,14 +66,45 @@ it("tracks cancellation by generation, request and device across late responses"
     );
     await beginConfigurationRead(5, "x1", async () => accepted);
     const closing = cancelReads();
+    const request = {
+      deviceId: "x1",
+      operationId: "upload",
+      resourceId: "image",
+      baseToken: "base",
+      target: { kind: "modeDefault" as const, mode: 1 },
+    };
+    const upload = uploadOled(5, request);
     const read = vi.fn(async () => "next");
     const pending = trackDeviceRead(5, "x1", read);
     await expect(
       trackDeviceRead(5, "other", async () => "other"),
     ).resolves.toBe("other");
     expect(read).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "runtime_upload_oled",
+      expect.anything(),
+    );
     release();
+    await upload;
+    expect(invoke).toHaveBeenCalledWith("runtime_upload_oled", {
+      generation: 5,
+      request,
+    });
     await closing;
     await expect(pending).resolves.toBe("next");
+
+    await beginConfigurationRead(5, "x1", async () => accepted);
+    const draining = cancelReads();
+    const stale = uploadOled(5, request);
+    setReadSupport(6, true);
+    await draining;
+    await expect(stale).rejects.toMatchObject({
+      code: "STALE_CONNECTION",
+      outcomeUnknown: false,
+    });
+    expect(
+      invoke.mock.calls.filter(([method]) => method === "runtime_upload_oled"),
+    ).toHaveLength(1);
+    expect(canCancelRead()).toBe(false);
   }
 });

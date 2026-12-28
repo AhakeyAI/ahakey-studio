@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { previewResource } from "../../runtime/client";
 import { Dialog } from "../../components/Dialog";
 import type { PreparedResource } from "../../runtime/types";
 
@@ -44,10 +44,7 @@ export function Playback({
   useEffect(() => {
     let live = true;
     const resourceId = resource.resourceId;
-    invoke<{ resourceId: string; rgb565: string }>("runtime_preview_resource", {
-      generation,
-      resourceId,
-    })
+    previewResource(generation, resourceId)
       .then((result) => {
         if (live) {
           if (result.resourceId !== resourceId) throw new Error();
