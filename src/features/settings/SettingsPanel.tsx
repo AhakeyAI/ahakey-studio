@@ -15,7 +15,7 @@ import type {
   ConfigurationDocument,
   Device,
 } from "../../runtime/types";
-import type { WorkspaceController } from "../keymap/useWorkspace";
+import type { WorkspaceController } from "../workspace/useWorkspace";
 import {
   beginBrightness,
   BrightnessBaselineRequired,

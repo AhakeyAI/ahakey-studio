@@ -1,5 +1,10 @@
+import {
+  markUncertain,
+  recoveryIds,
+  reconcileOperation,
+} from "../workspace/operations";
 import { describe, it, expect } from "vitest";
-import { emptyWorkspace } from "../keymap/model";
+import { emptyWorkspace } from "../workspace/state";
 import {
   beginDraft,
   changePosition,
@@ -102,7 +107,13 @@ describe("native lever drafts", () => {
         wrote: true,
       };
       expect(reconcileLever(w, op).leverDrafts.a.dirty).toBe(false);
-      expect(reconcileLever(w, op).leverTasks[0].wrote).toBe(true);
+      const pending = markUncertain(w, "op", "检查结果");
+      expect(pending.leverTasks[0].status).toBe("uncertain");
+      expect([...recoveryIds(pending, [])]).toEqual(["op"]);
+      expect([...recoveryIds(pending, [op])]).toEqual([]);
+      const completed = reconcileOperation(pending, op);
+      expect(completed.leverTasks[0].wrote).toBe(true);
+      expect([...recoveryIds(completed, [])]).toEqual([]);
       const edited = changePosition(w, "a", 1, { bindType: 0, action: [] });
       expect(reconcileLever(edited, op).leverDrafts.a.dirty).toBe(true);
       op.leverReceipt.connectionId = "other";

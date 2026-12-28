@@ -1,12 +1,13 @@
-import type { SettingsDraft, SettingsTask } from "../settings/model";
-import type { OledTask, OledDraft } from "../../runtime/types";
+import type { Workspace } from "../workspace/state";
 import type {
   Action,
   ConfigurationDocument,
   KeymapRequest,
   Operation,
   KeyValue,
-  AppliedVoiceRoute, VoiceRouteSettings, VoiceRouteEdit,
+  AppliedVoiceRoute,
+  VoiceRouteSettings,
+  VoiceRouteEdit,
 } from "../../runtime/types";
 
 export const roles = ["voice", "approve", "reject", "submit"] as const;
@@ -36,34 +37,6 @@ export interface LocalTask {
   message: string | null;
   reconciled: boolean;
 }
-import type { LeverDraft, LeverTask } from "../lever/model";
-import type { ScreenDraft, ScreenTask } from "../oled/screenModel";
-export interface Workspace {
-  screenDrafts: Record<string, ScreenDraft>;
-  screenTasks: ScreenTask[];
-  version: 1;
-  devices: Record<string, DeviceDraft>;
-  tasks: LocalTask[];
-  oledTasks: OledTask[];
-  oledDrafts: Record<string, OledDraft>;
-  settingsDrafts: Record<string, SettingsDraft>;
-  settingsTasks: SettingsTask[];
-  leverDrafts: Record<string, LeverDraft>;
-  leverTasks: LeverTask[];
-}
-export const emptyWorkspace = (): Workspace => ({
-  screenDrafts: {},
-  screenTasks: [],
-  version: 1,
-  devices: {},
-  tasks: [],
-  oledTasks: [],
-  oledDrafts: {},
-  settingsDrafts: {},
-  settingsTasks: [],
-  leverDrafts: {},
-  leverTasks: [],
-});
 export const emptyDevice = (): DeviceDraft => ({
   keys: {},
   counter: 0,
@@ -119,21 +92,36 @@ export function editAction(
     },
   };
 }
-export function editVoicePreset(workspace: Workspace, deviceId: string, mode: number,
-  baseline: AppliedVoiceRoute | null, settings: VoiceRouteSettings, action: Action): Workspace {
+export function editVoicePreset(
+  workspace: Workspace,
+  deviceId: string,
+  mode: number,
+  baseline: AppliedVoiceRoute | null,
+  settings: VoiceRouteSettings,
+  action: Action,
+): Workspace {
   const previous = workspace.devices[deviceId]?.keys[keyId(mode, 0)]?.voice;
   const next = editAction(workspace, deviceId, mode, 0, action);
   next.devices[deviceId].keys[keyId(mode, 0)].voice = {
-    baseline: structuredClone(previous ? previous.baseline : baseline), settings: structuredClone(settings),
+    baseline: structuredClone(previous ? previous.baseline : baseline),
+    settings: structuredClone(settings),
   };
   return next;
 }
 
-export function reviewVoiceBaseline(workspace: Workspace, deviceId: string, mode: number, baseline: AppliedVoiceRoute | null): Workspace {
+export function reviewVoiceBaseline(
+  workspace: Workspace,
+  deviceId: string,
+  mode: number,
+  baseline: AppliedVoiceRoute | null,
+): Workspace {
   const draft = workspace.devices[deviceId]?.keys[keyId(mode, 0)];
   if (!draft?.voice || !draft.action) return workspace;
   const next = editAction(workspace, deviceId, mode, 0, draft.action);
-  next.devices[deviceId].keys[keyId(mode, 0)].voice = { ...structuredClone(draft.voice), baseline: structuredClone(baseline) };
+  next.devices[deviceId].keys[keyId(mode, 0)].voice = {
+    ...structuredClone(draft.voice),
+    baseline: structuredClone(baseline),
+  };
   return next;
 }
 export function observedKey(
@@ -388,7 +376,12 @@ export function prepareTask(
   ];
   if (draft.voice) {
     const threshold = draft.voice.settings.policy.longPressThresholdMs;
-    if (selectedIndex !== 0 || !Number.isInteger(threshold) || threshold < 200 || threshold > 2000)
+    if (
+      selectedIndex !== 0 ||
+      !Number.isInteger(threshold) ||
+      threshold < 200 ||
+      threshold > 2000
+    )
       throw new Error("语音长按阈值应为 200–2000 毫秒。");
     if (!baseline) throw new KeyBaselineRequired();
   }
@@ -536,36 +529,4 @@ export function unsettledTask(task: LocalTask): boolean {
   return ["pending", "accepted", "running", "uncertain", "paused"].includes(
     task.status,
   );
-}
-
-// One-time migration of old settings descriptions into their actual key editor.
-// Original field values remain in the settings record; unknown baselines stay unknown.
-export function migrateDescriptions(workspace: Workspace): Workspace {
-  let next = workspace;
-  for (const [deviceId, settings] of Object.entries(workspace.settingsDrafts)) {
-    for (const [id, field] of Object.entries(settings.fields)) {
-      if (
-        !/^description:[0-3]:[0-3]$/.test(id) ||
-        !field.dirty ||
-        typeof field.value !== "string"
-      )
-        continue;
-      const [, mode, index] = id.split(":").map(Number);
-      next = editDescription(next, deviceId, mode, index, field.value);
-      next = {
-        ...next,
-        settingsDrafts: {
-          ...next.settingsDrafts,
-          [deviceId]: {
-            ...next.settingsDrafts[deviceId],
-            fields: {
-              ...next.settingsDrafts[deviceId].fields,
-              [id]: { ...field, dirty: false },
-            },
-          },
-        },
-      };
-    }
-  }
-  return next;
 }

@@ -7,7 +7,7 @@ import type {
   Modifier,
   Operation,
 } from "../../runtime/types";
-import type { Workspace } from "../keymap/model";
+import type { Workspace } from "../workspace/state";
 import { actionLabel } from "../keymap/ActionEditor";
 export interface LeverDraft {
   positions: LeverPosition[];

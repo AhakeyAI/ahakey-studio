@@ -6,7 +6,7 @@ import {
   readLever,
 } from "../../runtime/client";
 import type { ClientView, Device, LeverPosition } from "../../runtime/types";
-import type { WorkspaceController } from "../keymap/useWorkspace";
+import type { WorkspaceController } from "../workspace/useWorkspace";
 import { Dialog } from "../../components/Dialog";
 import { ShortcutRecorder } from "./ShortcutRecorder";
 import { ActionEditor } from "../keymap/ActionEditor";

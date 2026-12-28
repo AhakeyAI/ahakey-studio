@@ -42,7 +42,7 @@ import {
   KeyConflictError,
   KeyBaselineRequired,
 } from "./model";
-import type { WorkspaceController } from "./useWorkspace";
+import type { WorkspaceController } from "../workspace/useWorkspace";
 
 export function KeymapPanel({
   device,

@@ -1,3 +1,4 @@
+import { emptyWorkspace } from "../workspace/state";
 import { describe, expect, it } from "vitest";
 import type {
   Action,
@@ -6,7 +7,6 @@ import type {
 } from "../../runtime/types";
 import {
   editAction,
-  emptyWorkspace,
   keyId,
   markTask,
   observedAction,

@@ -57,7 +57,7 @@ import {
 } from "./runtime/client";
 import type { ClientView, Device } from "./runtime/types";
 import { KeymapPanel } from "./features/keymap/KeymapPanel";
-import { useWorkspace } from "./features/keymap/useWorkspace";
+import { useWorkspace } from "./features/workspace/useWorkspace";
 import { VoicePanel, voiceStatus } from "./features/voice/VoicePanel";
 import {
   SetupGuide,

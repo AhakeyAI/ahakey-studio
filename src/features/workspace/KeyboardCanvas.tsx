@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { slotId } from "../oled/screenModel";
 import type { Device } from "../../runtime/types";
-import type { Workspace } from "../keymap/model";
+import type { Workspace } from "./state";
 import { keyId, roleNames } from "../keymap/model";
 import { actionLabel } from "../keymap/ActionEditor";
 import { descriptionId } from "../settings/model";

@@ -1,6 +1,6 @@
 import { Dialog } from "../../components/Dialog";
 import type { ClientView } from "../../runtime/types";
-import type { WorkspaceController } from "../keymap/useWorkspace";
+import type { WorkspaceController } from "../workspace/useWorkspace";
 import { slotId } from "../oled/screenModel";
 import { targetLabel } from "../oled/model";
 import { useOperationControl } from "./useOperationControl";

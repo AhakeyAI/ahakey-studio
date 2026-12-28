@@ -10,7 +10,7 @@ import {
 import { useOperationControl } from "./useOperationControl";
 import type { ClientView, OledTask, Operation } from "../../runtime/types";
 import { roleNames, type LocalTask } from "../keymap/model";
-import type { WorkspaceController } from "../keymap/useWorkspace";
+import type { WorkspaceController } from "../workspace/useWorkspace";
 import { targetLabel } from "../oled/model";
 
 const statuses: Record<string, string> = {

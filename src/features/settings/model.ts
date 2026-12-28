@@ -3,7 +3,7 @@ import type {
   ConfigurationPatch,
   Operation,
 } from "../../runtime/types";
-import type { Workspace } from "../keymap/model";
+import type { Workspace } from "../workspace/state";
 const roles = ["voice", "approve", "reject", "submit"];
 const names = ["Voice 键", "批准键", "拒绝键", "提交键"];
 export type FieldValue = string | number | null;

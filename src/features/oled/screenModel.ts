@@ -7,7 +7,7 @@ import type {
   Operation,
   PreparedResource,
 } from "../../runtime/types";
-import type { Workspace } from "../keymap/model";
+import type { Workspace } from "../workspace/state";
 
 export interface ScreenSlot {
   target: OledTarget;

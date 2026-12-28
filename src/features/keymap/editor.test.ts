@@ -1,14 +1,17 @@
+import {
+  emptyWorkspace,
+  migrateDescriptions,
+  restoreWorkspace,
+} from "../workspace/state";
 import { expect, it } from "vitest";
 import {
   editAction,
   editDescription,
-  emptyWorkspace,
   prepareTask,
   refreshDevice,
   reconcileTask,
   retainTask,
   adoptKey,
-  migrateDescriptions,
 } from "./model";
 import type { ConfigurationDocument, Operation } from "../../runtime/types";
 const action = (keyCode: number) => ({
@@ -127,7 +130,17 @@ it("migrates legacy descriptions without granting an editing baseline", () => {
       "description:0:1": { value: "Approve", revision: 2, dirty: true },
     },
   };
-  const next = migrateDescriptions(original);
+  const old = JSON.stringify({
+    version: 1,
+    devices: {},
+    tasks: [],
+    settingsDrafts: original.settingsDrafts,
+  });
+  const next = restoreWorkspace(old);
+  expect(next).toEqual(migrateDescriptions(original));
+  expect(() =>
+    restoreWorkspace('{"version":1,"devices":{},"tasks":[],"leverTasks":{}}'),
+  ).toThrow();
   expect(next.devices.x1.keys["0:1"]).toMatchObject({
     action: null,
     description: "Approve",

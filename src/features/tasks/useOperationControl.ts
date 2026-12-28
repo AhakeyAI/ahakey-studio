@@ -1,6 +1,4 @@
-import { reconcileScreen, markScreen } from "../oled/screenModel";
-import { markTask, reconcileTask } from "../keymap/model";
-import { markSettings, reconcileSettings } from "../settings/model";
+import { markUncertain, reconcileOperation } from "../workspace/operations";
 import { useRef, useState } from "react";
 import {
   controlOperation,
@@ -8,8 +6,8 @@ import {
   normalizeError,
 } from "../../runtime/client";
 import type { ClientView } from "../../runtime/types";
-import type { WorkspaceController } from "../keymap/useWorkspace";
-import { markOled, reconcileOled } from "../oled/model";
+import type { WorkspaceController } from "../workspace/useWorkspace";
+
 export function useOperationControl(
   id: string,
   runtime: ClientView,
@@ -33,41 +31,22 @@ export function useOperationControl(
     const generation = runtime.generation;
     try {
       const result = await controlOperation(generation, id, resume);
-      if (live.current.generation === generation)
-        controller.commit((current) =>
-          reconcileSettings(
-            reconcileScreen(
-              reconcileTask(reconcileOled(current, result), result),
-              result,
-            ),
-            result,
-          ),
-        );
+      if (live.current.generation !== generation) return;
+      if (result.operationId === id)
+        controller.commit((current) => reconcileOperation(current, result));
       await controller.queryTask(id);
     } catch (cause) {
+      if (live.current.generation !== generation) return;
       const problem = normalizeError(cause);
-      setError(problem.message);
+      setError(describeError(cause));
       if (problem.outcomeUnknown) {
         try {
           controller.commit((current) =>
-            markSettings(
-              markTask(
-                markScreen(
-                  markOled(current, id, "uncertain", problem.message),
-                  id,
-                  "uncertain",
-                  problem.message,
-                ),
-                id,
-                "uncertain",
-                problem.message,
-              ),
-              id,
-              "uncertain",
-              problem.message,
-            ),
+            markUncertain(current, id, problem.message),
           );
-        } catch {}
+        } catch (error) {
+          setError(describeError(error));
+        }
       }
     } finally {
       setBusy(false);

@@ -1,5 +1,5 @@
 import type { OledTarget, OledTask, Operation } from "../../runtime/types";
-import type { Workspace } from "../keymap/model";
+import type { Workspace } from "../workspace/state";
 export function targetLabel(target: OledTarget): string {
   const states = { working: "工作中", waiting: "等待中", done: "已完成" };
   if (target.kind === "modeDefault") return `模式 ${target.mode + 1}，默认画面`;

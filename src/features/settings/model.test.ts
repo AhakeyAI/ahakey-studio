@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyWorkspace } from "../keymap/model";
+import { emptyWorkspace } from "../workspace/state";
 import type { ConfigurationDocument, Operation } from "../../runtime/types";
 import {
   beginBrightness,

@@ -18,7 +18,7 @@ import type {
   OledTarget,
   PreparedResource,
 } from "../../runtime/types";
-import type { WorkspaceController } from "../keymap/useWorkspace";
+import type { WorkspaceController } from "../workspace/useWorkspace";
 import { hasPendingWrites } from "../settings/model";
 import { OperationDialog } from "../tasks/OperationDialog";
 import { ImageComposer, inspectImage, type ImageSource } from "./ImageComposer";
