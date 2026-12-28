@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { describeError, readLever } from "../../runtime/client";
 import type { ClientView, Device, LeverBindings } from "../../runtime/types";
-import { leverLabel, leverPositionLabel } from "../workspace/KeyboardCanvas";
+import { leverLabel, leverPositionLabel } from "../workspace/model";
 
 function bindingLabel(position: LeverBindings["positions"][number]) {
   if (position.bindType === 3) {

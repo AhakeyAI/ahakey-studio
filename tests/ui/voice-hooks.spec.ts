@@ -268,6 +268,7 @@ test(
         params: { enabled: true, inputDeviceId: "hid-1", trigger: "toggle" },
       });
       await page.getByRole("button", { name: "开始试录" }).click();
+      await expect(page.locator(".voice-status strong")).toHaveText("正在录音");
       await page.getByRole("button", { name: "结束录音" }).click();
       expect(
         await page.evaluate(() => (window as any).featuresTest.calls.at(-1)),

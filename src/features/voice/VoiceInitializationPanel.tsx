@@ -13,7 +13,7 @@ import {
   verifyVoiceInitialization,
 } from "../../runtime/client";
 import { actionLabel } from "../keymap/ActionEditor";
-import { modeNames } from "../workspace/KeyboardCanvas";
+import { modeNames } from "../workspace/model";
 
 const messages: Record<string, string> = {
   VOICE_INITIALIZATION_NOT_NEEDED:

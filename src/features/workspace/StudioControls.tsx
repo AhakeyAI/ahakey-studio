@@ -9,7 +9,7 @@ import {
   leverPositionLabel,
   modeNames,
   type CanvasPart,
-} from "./KeyboardCanvas";
+} from "./model";
 
 export function AhaTypeControl({
   runtime,

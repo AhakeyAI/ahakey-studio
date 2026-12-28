@@ -4,64 +4,22 @@ import type { Device } from "../../runtime/types";
 import type { Workspace } from "./state";
 import { keyId, roleNames } from "../keymap/model";
 import { actionLabel } from "../keymap/ActionEditor";
-import { descriptionId } from "../settings/model";
-import { StudioIcon, type IconName } from "../../components/StudioIcon";
+import {
+  artwork,
+  keyCaption,
+  keyIcons,
+  leverPositionLabel,
+  modeNames,
+  type CanvasPart,
+} from "./model";
+import { StudioIcon } from "../../components/StudioIcon";
 
-export const modeNames = ["Claude", "GrokBuild", "Codex", "custom"] as const;
-export type CanvasPart = "keymap" | "settings" | "oled" | "lever" | "mode";
-export function leverLabel(value: string | null | undefined) {
-  return (
-    (
-      {
-        automatic: "自动批准",
-        manual: "手动批准",
-        disabled: "不执行",
-        shortcut: "快捷键",
-        macro: "宏",
-      } as Record<string, string>
-    )[value ?? ""] ?? "未核对绑定"
-  );
-}
-export function leverPositionLabel(value: number | null | undefined) {
-  return value === 0 ? "上档" : value === 1 ? "下档" : "档位未知";
-}
-export const keyIcons: IconName[] = [
-  "microphone",
-  "check",
-  "close",
-  "backspace",
-];
 const hints = [
   "针对 Claude Code 终端权限菜单：Key2 直接输入 Y（同意），Key3 直接输入 N（拒绝）。",
   "针对 GrokBuild / Cursor：Key2 发 ↵，Key3 发 ⌫（与裸键一致）。",
   "针对 Codex 终端审批：Key2 发送 ↵ 确认，Key3 发送 Esc 取消。",
   "自定义模式，可自由配置所有按键和灯效。",
 ];
-export const artwork = [
-  "/DefaultOLED/claude-heart-transparent.gif",
-  "/DefaultOLED/cursor.gif",
-  "/DefaultOLED/codex.gif",
-];
-
-export function keyCaption(
-  workspace: Workspace,
-  id: string,
-  mode: number,
-  index: number,
-) {
-  const description =
-    workspace.devices[id]?.keys[keyId(mode, index)]?.description ??
-    workspace.settingsDrafts[id]?.fields[descriptionId(mode, index)]?.value;
-  return typeof description === "string" && description.trim()
-    ? description
-    : [
-        "Record",
-        mode === 0 ? "Yes" : "Accept",
-        mode === 0 ? "No" : "Reject",
-        "Backspace",
-      ][index];
-}
-
 // The SwiftUI canvas uses a 109 × 54 coordinate space for the chassis and hit targets.
 function frame(x: number, y: number, w: number, h: number) {
   return {

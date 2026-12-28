@@ -8,7 +8,7 @@ import {
   type RestoreStatus,
 } from "../../runtime/client";
 import type { ClientView, Device } from "../../runtime/types";
-import { modeNames } from "../workspace/KeyboardCanvas";
+import { modeNames } from "../workspace/model";
 import { effects, states, LightSummary } from "./LightSummary";
 
 type Scope = { runtime: ClientView; device: Device };
