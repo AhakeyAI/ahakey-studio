@@ -1,4 +1,4 @@
-import { InputProgress, useInput } from "../../platform/macos/InputSettings";
+import { InputProgress, useInput } from "../../platform";
 import { VoiceInitializationPanel } from "./VoiceInitializationPanel";
 import { useEffect, useRef, useState } from "react";
 import type { ClientView, VoiceSetupPreview } from "../../runtime/types";
@@ -13,7 +13,7 @@ import {
 } from "../../runtime/client";
 import { readComponentForEditing } from "../../runtime/componentRead";
 import { voicePresetName } from "../keymap/VoicePresetEditor";
-import { modeNames } from "../workspace/KeyboardCanvas";
+import { modeNames } from "../workspace/model";
 import { actionLabel } from "../keymap/ActionEditor";
 
 const errors: Record<string, string> = {

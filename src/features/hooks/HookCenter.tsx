@@ -1,10 +1,9 @@
-import { platform } from "../../platform";
+import { platform, TerminalFocus } from "../../platform";
 import { useEffect, useRef, useState } from "react";
 import type { ClientView, Device, HookPreferences } from "../../runtime/types";
 import { hooksRequest, describeError } from "../../runtime/client";
 import { actionLabel } from "../keymap/ActionEditor";
-import { leverLabel, leverPositionLabel } from "../workspace/KeyboardCanvas";
-import { TerminalFocus } from "../../platform/macos/TerminalFocus";
+import { leverLabel, leverPositionLabel } from "../workspace/model";
 import { TaskPresentation, hasControls } from "../settings/DeviceControls";
 import { HookDirectory, names } from "./ToolConnection";
 

@@ -1,10 +1,10 @@
-import { platform } from "../../platform";
-import { DeviceDiscovery } from "./DeviceDiscovery";
 import {
+  platform,
   InputSettings,
   useInput,
   InputProgress,
-} from "../../platform/macos/InputSettings";
+} from "../../platform";
+import { DeviceDiscovery } from "./DeviceDiscovery";
 import { ServicePanel } from "../../components/ServicePanel";
 import { useState, useEffect } from "react";
 import { isTauri } from "@tauri-apps/api/core";

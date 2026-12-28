@@ -1,6 +1,4 @@
-import { useInput, InputProgress } from "../../platform/macos/InputSettings";
-import { platform } from "../../platform";
-import { LocalSpeech } from "../../platform/windows/LocalSpeech";
+import { useInput, InputProgress, platform, LocalSpeech } from "../../platform";
 import { VoiceSetupPanel } from "./VoiceSetupPanel";
 import { ahaTypeError } from "../ahatype/model";
 import { DeferredTranscripts } from "./DeferredTranscripts";
