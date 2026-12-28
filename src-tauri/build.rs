@@ -1,52 +1,51 @@
+#[path = "src/commands/catalog.rs"]
+mod catalog;
+
+macro_rules! command_names {
+    ($( $(#[$attr:meta])* $module:ident :: $name:ident, )+) => {
+        &[$(stringify!($name),)+]
+    };
+}
+const COMMANDS: &[&str] = catalog::studio_commands!(command_names);
+
+// Keep grants explicit. Adding a command requires reviewing its window access.
+fn check_main_permissions() {
+    use std::collections::BTreeSet;
+    let capability: serde_json::Value =
+        serde_json::from_str(include_str!("capabilities/default.json"))
+            .expect("invalid main window capability");
+    let mut granted = BTreeSet::new();
+    for permission in capability["permissions"]
+        .as_array()
+        .expect("missing permissions")
+    {
+        if let Some(name) = permission
+            .as_str()
+            .filter(|name| name.starts_with("allow-"))
+        {
+            assert!(granted.insert(name.to_owned()), "duplicate grant {name}");
+        }
+    }
+    let expected: BTreeSet<_> = COMMANDS
+        .iter()
+        .map(|name| format!("allow-{}", name.replace('_', "-")))
+        .collect();
+    assert_eq!(expected.len(), COMMANDS.len(), "duplicate command");
+    assert_eq!(
+        expected, granted,
+        "main window grants differ from the command catalog"
+    );
+}
+
 fn main() {
+    check_main_permissions();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_island();
     }
-    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
-        tauri_build::AppManifest::new().commands(&[
-            "island_control",
-            "terminal_control",
-            "firmware_open",
-            "check_release",
-            "download_release",
-            "open_release",
-            "runtime_snapshot",
-            "runtime_watch",
-            "runtime_unwatch",
-            "runtime_reconnect",
-            "runtime_configuration",
-            "runtime_voice",
-            "runtime_hooks",
-            "runtime_hook_config",
-            "tool_integration",
-            "runtime_read_configuration",
-            "runtime_read_component",
-            "runtime_cancel_read",
-            "runtime_lever",
-            "runtime_edit_lever",
-            "runtime_keymap",
-            "runtime_patch_configuration",
-            "runtime_edit_brightness",
-            "runtime_operation",
-            "runtime_device_control",
-            "runtime_device_connection",
-            "runtime_scan_devices",
-            "runtime_prepare_resource",
-            "runtime_oled",
-            "runtime_upload_oled",
-            "runtime_edit_oled",
-            "runtime_preview_resource",
-            "runtime_limit_resource",
-            "runtime_control_operation",
-            "runtime_service_status",
-            "runtime_service_start",
-            "runtime_service_stop",
-            "system_open_settings",
-            "runtime_input_settings",
-            "runtime_set_input_monitor",
-            "runtime_activate_input",
-        ]),
-    ))
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
     .expect("failed to configure Studio permissions");
 }
 
