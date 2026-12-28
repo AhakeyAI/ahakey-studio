@@ -4,6 +4,8 @@ AhaKey Runtime 的桌面端，基于 Tauri 2、React 19 和 TypeScript。设备�
 
 [macOS Build 809 功能对照、验收记录和已知差异](docs/macos-809-parity.md)
 
+[代码目录、调用路径与扩展约定](docs/code-layout.md)
+
 ## 开发
 
 需要 Node.js、Python 3 和平台的 Tauri 构建依赖。在相邻的 `ahakey-runtime-rust` 仓库运行 `cargo build --locked --bins`，然后在 Studio 目录运行下方命令。发布构建的 Runtime 也要使用 `--release`。使用预编译文件时可设置 `AHAKEY_RUNTIME_BINARY`，并在同一目录放置配套 Hook。
