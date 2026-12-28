@@ -218,5 +218,43 @@ test(
         ),
       ).toEqual(next.lever!.positions);
     });
+
+    await test.step("a preflight reply from a replacement connection cannot authorize lever writes", async () => {
+      await openWorkspace(page);
+      await page.getByRole("button", { name: "修改", exact: true }).click();
+      await page
+        .getByRole("radiogroup", { name: "上档动作" })
+        .getByRole("radio", { name: "不执行", exact: true })
+        .click();
+      await page.evaluate(
+        (information) => {
+          const fixture = (window as unknown as { studioTest: Harness })
+            .studioTest;
+          fixture.delayLeverRead();
+          fixture.leverReadback = { information };
+        },
+        { ...info, connectionId: "replacement" },
+      );
+      await page.getByRole("button", { name: "写入键盘", exact: true }).click();
+      await expect(
+        page.getByRole("button", { name: "修改", exact: true }),
+      ).toBeVisible();
+      await page.evaluate(() =>
+        (
+          window as unknown as { studioTest: Harness }
+        ).studioTest.releaseLeverRead(),
+      );
+      const state = await page.evaluate(() => ({
+        edits: (window as unknown as { studioTest: Harness }).studioTest
+          .leverEdits,
+        draft: JSON.parse(localStorage.getItem("ahakey.studio.keymap.v1")!)
+          .leverDrafts["mock-x1"],
+      }));
+      expect(state.edits).toEqual([]);
+      expect(state.draft.dirty).toBe(true);
+      await expect(
+        page.getByRole("button", { name: "修改", exact: true }),
+      ).toBeEnabled();
+    });
   },
 );

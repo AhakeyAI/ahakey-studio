@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEditorSession } from "../workspace/useEditorSession";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Playback } from "./Playback";
 import { Dialog } from "../../components/Dialog";
 import {
@@ -74,8 +75,7 @@ export function OledPanel({
   const [editing, setEditing] = useState(false),
     [multi, setMulti] = useState(false),
     [selected, setSelected] = useState(0);
-  const [loading, setLoading] = useState(false),
-    [preparing, setPreparing] = useState(false),
+  const [preparing, setPreparing] = useState(false),
     [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<OledBaseline[] | null>(null),
     [active, setActive] = useState<string | null>(null),
@@ -92,20 +92,18 @@ export function OledPanel({
   } | null>(null);
   const [preview, showPreview] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const live = useRef(runtime),
-    alive = useRef(true),
-    readVersion = useRef(0),
-    selection = useRef(0);
-  live.current = runtime;
-  const connection = device.information?.connectionId,
-    epoch = runtime.configurationEpochs[device.deviceId] ?? "0";
-  const ready =
-    runtime.status === "connected" && device.connectionState === "ready";
-  const running = runtime.inspection?.snapshot.operations.some(
-    (op) =>
-      op.deviceId === device.deviceId &&
-      ["accepted", "running"].includes(op.status),
-  );
+  const selection = useRef(0);
+  const {
+    generation,
+    connection,
+    ready,
+    running,
+    loading,
+    epoch,
+    currentEpoch,
+    isCurrent,
+    runRead,
+  } = useEditorSession(runtime, device, setError);
   const locked =
     preparing ||
     !!running ||
@@ -135,62 +133,16 @@ export function OledPanel({
   const conflict = review ?? task?.conflict?.current;
   const legacy = controller.workspace.oledDrafts[device.deviceId];
 
-  function sameSession(
-    generation: number,
-    expectedConnection: string | undefined,
-  ) {
-    return (
-      alive.current &&
-      live.current.status === "connected" &&
-      live.current.generation === generation &&
-      live.current.inspection?.snapshot.devices.some(
-        (d) =>
-          d.deviceId === device.deviceId &&
-          d.connectionState === "ready" &&
-          d.information?.connectionId === expectedConnection,
-      )
-    );
-  }
-  async function refresh() {
-    const generation = live.current.generation,
-      version = ++readVersion.current;
-    const expectedConnection = live.current.inspection?.snapshot.devices.find(
-      (d) => d.deviceId === device.deviceId,
-    )?.information?.connectionId;
-    const readEpoch = live.current.configurationEpochs[device.deviceId] ?? "0";
-    if (live.current.status !== "connected") return;
-    setLoading(true);
-    setError(null);
-    try {
-      const value = await readOled(generation, device.deviceId);
-      if (
-        version === readVersion.current &&
-        sameSession(generation, expectedConnection)
-      )
-        setDocument({
-          value,
-          generation,
-          connection: expectedConnection,
-          epoch: readEpoch,
-        });
-    } catch (cause) {
-      if (version === readVersion.current && alive.current)
-        setError(describeError(cause));
-    } finally {
-      if (version === readVersion.current && alive.current) setLoading(false);
-    }
-  }
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-      selection.current++;
-      readVersion.current++;
-    };
-  }, []);
+  const refresh = useCallback(
+    () =>
+      runRead(readOled, (value) => {
+        setDocument({ value, generation, connection, epoch });
+      }),
+    [runRead, generation, connection, epoch],
+  );
   useEffect(() => {
     selection.current++;
-    readVersion.current++;
+    setDocument(null);
     setEditing(false);
     setReview(null);
     setActive(null);
@@ -198,13 +150,11 @@ export function OledPanel({
     setComposer(null);
     setConfirmation(null);
     setPreparing(false);
-  }, [connection, runtime.generation]);
+    setError(null);
+  }, [isCurrent]);
   useEffect(() => {
-    if (ready && !running) void refresh();
-    return () => {
-      readVersion.current++;
-    };
-  }, [ready, running, connection, runtime.generation, epoch]);
+    void refresh();
+  }, [refresh]);
   useEffect(
     () => () => {
       if (composer) URL.revokeObjectURL(composer.source.url);
@@ -260,19 +210,13 @@ export function OledPanel({
     filename: string,
     target: OledTarget,
     id: number,
-    generation: number,
-    expectedConnection: string | undefined,
     preview?: string,
   ) {
     const fallback =
       target.kind === "modeState" && target.state === "done"
         ? await limitResource(generation, resource.resourceId, 8)
         : null;
-    if (
-      id !== selection.current ||
-      !sameSession(generation, expectedConnection)
-    )
-      return;
+    if (id !== selection.current || !isCurrent()) return;
     const values = [{ target, resource, filename, thumbnail: preview }];
     if (fallback && target.kind === "modeState")
       values.push({
@@ -284,25 +228,11 @@ export function OledPanel({
     controller.commit((w) => setScreenResources(w, device.deviceId, values));
   }
   async function prepareFile(file: File, target: OledTarget, id: number) {
-    const generation = runtime.generation,
-      expectedConnection = connection;
     const bytes = new Uint8Array(await file.arrayBuffer());
     const resource = await prepareResource(bytes);
-    if (
-      id !== selection.current ||
-      !sameSession(generation, expectedConnection)
-    )
-      return;
+    if (id !== selection.current || !isCurrent()) return;
     const preview = await thumbnail(bytes);
-    await storeResource(
-      resource,
-      file.name,
-      target,
-      id,
-      generation,
-      expectedConnection,
-      preview,
-    );
+    await storeResource(resource, file.name, target, id, preview);
   }
   async function selectFile(file?: File) {
     if (!file || !editing || locked) return;
@@ -317,17 +247,17 @@ export function OledPanel({
         file,
         new Uint8Array(await file.arrayBuffer()),
       );
-      if (id !== selection.current || !alive.current) {
+      if (id !== selection.current || !isCurrent()) {
         if (source) URL.revokeObjectURL(source.url);
         return;
       }
       if (source) setComposer({ source, target, selection: id });
       else await prepareFile(file, target, id);
     } catch (cause) {
-      if (id === selection.current && alive.current)
+      if (id === selection.current && isCurrent())
         setError(describeError(cause));
     } finally {
-      if (id === selection.current && alive.current) setPreparing(false);
+      if (id === selection.current && isCurrent()) setPreparing(false);
     }
   }
   async function applyCrop(file: File) {
@@ -338,16 +268,15 @@ export function OledPanel({
     try {
       await prepareFile(file, target, id);
     } catch (cause) {
-      if (id === selection.current && alive.current)
+      if (id === selection.current && isCurrent())
         setError(describeError(cause));
     } finally {
-      if (id === selection.current && alive.current) setPreparing(false);
+      if (id === selection.current && isCurrent()) setPreparing(false);
     }
   }
   async function useLegacy() {
     if (!legacy || !editing || locked) return;
-    const id = ++selection.current,
-      generation = runtime.generation;
+    const id = ++selection.current;
     setPreparing(true);
     setError(null);
     try {
@@ -356,26 +285,17 @@ export function OledPanel({
         legacy.resource.resourceId,
         12,
       );
-      await storeResource(
-        resource,
-        legacy.filename,
-        selectedTarget,
-        id,
-        generation,
-        connection,
-      );
+      await storeResource(resource, legacy.filename, selectedTarget, id);
     } catch (cause) {
-      if (alive.current) setError(describeError(cause));
+      if (isCurrent()) setError(describeError(cause));
     } finally {
-      if (alive.current) setPreparing(false);
+      if (isCurrent()) setPreparing(false);
     }
   }
   async function save(reviewed: OledBaseline[] = []) {
     if (!editing || !ready || locked || !dirty || controller.storageError)
       return;
-    const generation = runtime.generation,
-      expectedConnection = connection,
-      id = ++selection.current;
+    const id = ++selection.current;
     setPreparing(true);
     setError(null);
     setReview(null);
@@ -385,16 +305,14 @@ export function OledPanel({
         readOled(generation, device.deviceId),
         readConfiguration(generation, device.deviceId),
       ]);
-      if (
-        id !== selection.current ||
-        !sameSession(generation, expectedConnection)
-      )
-        return;
+      if (id !== selection.current || !isCurrent()) return;
+      if (configuration.deviceId !== device.deviceId)
+        throw new Error("返回的配置与所选设备不一致。");
       setDocument({
         value,
         generation,
-        connection: expectedConnection,
-        epoch: live.current.configurationEpochs[device.deviceId] ?? "0",
+        connection,
+        epoch: currentEpoch.current,
       });
       const proposal = prepareScreen(
         controller.current.current,
@@ -407,25 +325,25 @@ export function OledPanel({
       setConfirmation({
         task: proposal,
         generation,
-        connection: expectedConnection,
+        connection,
       });
     } catch (cause) {
-      if (id === selection.current && alive.current) {
+      if (id === selection.current && isCurrent()) {
         if (cause instanceof ScreenChanged) setReview(cause.current);
         else setError(describeError(cause));
       }
     } finally {
-      if (id === selection.current && alive.current) setPreparing(false);
+      if (id === selection.current && isCurrent()) setPreparing(false);
     }
   }
   async function submit() {
     if (!confirmation || preparing) return;
-    const {
-      task: proposal,
-      generation,
-      connection: expectedConnection,
-    } = confirmation;
-    if (!sameSession(generation, expectedConnection)) {
+    const { task: proposal } = confirmation;
+    if (
+      !isCurrent() ||
+      confirmation.generation !== generation ||
+      confirmation.connection !== connection
+    ) {
       setConfirmation(null);
       setError("键盘连接已变化，请重新核对画面。");
       return;
@@ -457,9 +375,9 @@ export function OledPanel({
       }
       await controller.queryTask(proposal.request.operationId);
     } catch (cause) {
-      if (alive.current) setError(describeError(cause));
+      if (isCurrent()) setError(describeError(cause));
     } finally {
-      if (alive.current) setPreparing(false);
+      if (isCurrent()) setPreparing(false);
     }
   }
   function adopt(current: OledBaseline[]) {

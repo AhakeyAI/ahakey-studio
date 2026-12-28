@@ -1,3 +1,4 @@
+import { useEditorSession } from "../workspace/useEditorSession";
 import { platform } from "../../platform";
 import { VoiceBridge } from "../workspace/StudioControls";
 import { StudioIcon } from "../../components/StudioIcon";
@@ -64,7 +65,6 @@ export function KeymapPanel({
     selected === 0 &&
     !!runtime.inspection?.methods.includes("voice.routes");
   const [document, setDocument] = useState<ConfigurationDocument | null>(null);
-  const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(editing);
   editingRef.current = editing;
@@ -73,20 +73,11 @@ export function KeymapPanel({
   const [review, setReview] = useState<KeyValue | null>(null);
   const [legacy, setLegacy] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
-  const requestId = useRef(0);
-  const alive = useRef(true);
-  const live = useRef(runtime);
-  live.current = runtime;
   const { commit } = controller;
-  const epoch = runtime.configurationEpochs[device.deviceId] ?? "0";
   const online = runtime.status === "connected";
-  const ready = online && device.connectionState === "ready";
+  const { generation, ready, running, loading, epoch, isCurrent, runRead } =
+    useEditorSession(runtime, device, setError);
   const reading = document?.read?.status === "reading";
-  const running = (runtime.inspection?.snapshot.operations ?? []).some(
-    (op) =>
-      op.deviceId === device.deviceId &&
-      ["accepted", "running"].includes(op.status),
-  );
   const unsettled = hasPendingWrites(controller.workspace, device.deviceId);
   const draft =
     controller.workspace.devices[device.deviceId]?.keys[keyId(mode, selected)];
@@ -109,68 +100,37 @@ export function KeymapPanel({
     : 0;
 
   useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-      requestId.current++;
-    };
-  }, []);
-  const read = useCallback(async () => {
-    if (live.current.status !== "connected") return;
-    const id = ++requestId.current,
-      generation = live.current.generation;
-    const startEpoch = live.current.configurationEpochs[device.deviceId] ?? "0";
-    setLoading(true);
-    try {
-      const result = await readConfiguration(generation, device.deviceId);
-      if (
-        !alive.current ||
-        id !== requestId.current ||
-        generation !== live.current.generation ||
-        live.current.status !== "connected" ||
-        startEpoch !==
-          (live.current.configurationEpochs[device.deviceId] ?? "0")
-      )
-        return;
-      if (result.deviceId !== device.deviceId)
-        throw new Error("返回的配置与所选设备不一致。");
-      setDocument(result);
-      commit((state) =>
-        refreshDevice(
-          state,
-          result,
-          new Date().toISOString(),
-          editingRef.current ? keyId(mode, selected) : undefined,
-        ),
-      );
-    } catch (cause) {
-      if (alive.current && id === requestId.current)
-        setError(describeError(cause));
-    } finally {
-      if (alive.current && id === requestId.current) setLoading(false);
-    }
-  }, [device.deviceId, mode, selected, commit]);
+    // Keep the local editor available while offline. Confirmations and cached
+    // observations, unlike drafts, belong only to the previous connection.
+    setDocument(null);
+    setReview(null);
+    setLegacy(false);
+    setPreparing(false);
+    setActiveTaskId(null);
+    setError(null);
+  }, [isCurrent]);
+  const read = useCallback(
+    () =>
+      runRead(readConfiguration, (result) => {
+        if (result.deviceId !== device.deviceId)
+          throw new Error("返回的配置与所选设备不一致。");
+        setDocument(result);
+        commit((state) =>
+          refreshDevice(
+            state,
+            result,
+            new Date().toISOString(),
+            editingRef.current ? keyId(mode, selected) : undefined,
+          ),
+        );
+      }),
+    [runRead, device.deviceId, mode, selected, commit],
+  );
   useEffect(() => {
-    if (online && !running) void read();
-    else setLoading(false);
-    return () => {
-      requestId.current++;
-    };
-  }, [online, ready, running, runtime.generation, epoch, read]);
+    void read();
+  }, [epoch, read]);
   const begin = useCallback(async () => {
     if (locked || loading || reading) return;
-    const generation = runtime.generation;
-    const connection = device.information?.connectionId;
-    const current = () =>
-      alive.current &&
-      live.current.generation === generation &&
-      live.current.status === "connected" &&
-      live.current.inspection?.snapshot.devices.some(
-        (d) =>
-          d.deviceId === device.deviceId &&
-          d.connectionState === "ready" &&
-          d.information?.connectionId === connection,
-      ) === true;
     try {
       let observed = document;
       if (
@@ -183,9 +143,9 @@ export function KeymapPanel({
           generation,
           device.deviceId,
           { type: "key", mode, index: selected },
-          current,
+          isCurrent,
         );
-        if (!current()) return;
+        if (!isCurrent()) return;
         setDocument(observed);
       }
       if (observed)
@@ -195,10 +155,9 @@ export function KeymapPanel({
       hostBaseline.current = structuredClone(appliedVoice);
       setEditing(true);
     } catch (cause) {
-      if (alive.current && live.current.generation === generation)
-        setError(describeError(cause));
+      if (isCurrent()) setError(describeError(cause));
     } finally {
-      if (alive.current) setPreparing(false);
+      if (isCurrent()) setPreparing(false);
     }
   }, [
     locked,
@@ -207,11 +166,11 @@ export function KeymapPanel({
     document,
     commit,
     ready,
-    runtime.generation,
+    generation,
+    isCurrent,
     runtime.inspection?.methods,
     device.deviceId,
     appliedVoice,
-    device.information?.connectionId,
     mode,
     selected,
   ]);
@@ -258,7 +217,6 @@ export function KeymapPanel({
       }
     }
     const snapshot = structuredClone(controller.current.current);
-    const generation = runtime.generation;
     setPreparing(true);
     setError(null);
     setReview(null);
@@ -266,12 +224,8 @@ export function KeymapPanel({
     setActiveTaskId(null);
     try {
       const document = await readConfiguration(generation, device.deviceId);
-      if (!alive.current) return;
-      if (
-        generation !== live.current.generation ||
-        live.current.status !== "connected" ||
-        document.deviceId !== device.deviceId
-      )
+      if (!isCurrent()) return;
+      if (document.deviceId !== device.deviceId)
         throw new Error("连接已变化，请重新核对后写入。");
       const task = prepareTask(
         snapshot,
@@ -303,12 +257,12 @@ export function KeymapPanel({
         throw cause;
       }
     } catch (cause) {
-      if (!alive.current) return;
+      if (!isCurrent()) return;
       if (cause instanceof KeyConflictError) setReview(cause.current);
       else if (cause instanceof KeyBaselineRequired) setLegacy(true);
       else setError(describeError(cause));
     } finally {
-      if (alive.current) setPreparing(false);
+      if (isCurrent()) setPreparing(false);
     }
   }
   function closeResult() {

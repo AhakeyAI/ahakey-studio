@@ -1,7 +1,8 @@
+import { useEditorSession } from "../workspace/useEditorSession";
 import { LightEditor, hasControls } from "./DeviceControls";
 import { LightSummary } from "./LightSummary";
 import { readComponentForEditing } from "../../runtime/componentRead";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ConfigurationReadControl } from "../../components/ConfigurationReadControl";
 import { Dialog } from "../../components/Dialog";
 import {
@@ -47,7 +48,6 @@ export function SettingsPanel({
     epoch: string;
   } | null>(null);
   const [editing, setEditing] = useState(false),
-    [loading, setLoading] = useState(false),
     [preparing, setPreparing] = useState(false),
     [error, setError] = useState<string | null>(null),
     [active, setActive] = useState<string | null>(null),
@@ -55,19 +55,16 @@ export function SettingsPanel({
       current?: number;
       legacy?: boolean;
     } | null>(null);
-  const live = useRef(runtime),
-    alive = useRef(true),
-    version = useRef(0);
-  live.current = runtime;
-  const connection = device.information?.connectionId;
-  const epoch = runtime.configurationEpochs[device.deviceId] ?? "0";
-  const ready =
-    runtime.status === "connected" && device.connectionState === "ready";
-  const running = runtime.inspection?.snapshot.operations.some(
-    (op) =>
-      op.deviceId === device.deviceId &&
-      ["accepted", "running"].includes(op.status),
-  );
+  const {
+    generation,
+    ready,
+    running,
+    loading,
+    epoch,
+    currentEpoch,
+    isCurrent,
+    runRead,
+  } = useEditorSession(runtime, device, setError);
   const locked =
     !!running ||
     preparing ||
@@ -97,68 +94,25 @@ export function SettingsPanel({
     : null;
 
   useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-      version.current++;
-    };
-  }, []);
-  useEffect(() => {
-    version.current++;
+    setDocument(null);
+    setPreparing(false);
     setEditing(false);
     setReview(null);
     setActive(null);
     setError(null);
-  }, [connection, runtime.generation]);
-  function sameSession(
-    generation: number,
-    expectedConnection: string | undefined,
-  ) {
-    return (
-      alive.current &&
-      live.current.status === "connected" &&
-      live.current.generation === generation &&
-      live.current.inspection?.snapshot.devices.some(
-        (d) =>
-          d.deviceId === device.deviceId &&
-          d.connectionState === "ready" &&
-          d.information?.connectionId === expectedConnection,
-      )
-    );
-  }
-  const read = useCallback(async () => {
-    const generation = live.current.generation,
-      request = ++version.current;
-    const expectedConnection = live.current.inspection?.snapshot.devices.find(
-      (d) => d.deviceId === device.deviceId,
-    )?.information?.connectionId;
-    const readEpoch = live.current.configurationEpochs[device.deviceId] ?? "0";
-    if (live.current.status !== "connected") return;
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await readConfiguration(generation, device.deviceId);
-      if (
-        request !== version.current ||
-        !sameSession(generation, expectedConnection)
-      )
-        return;
-      if (data.deviceId !== device.deviceId)
-        throw new Error("返回的设置与所选设备不一致。");
-      setDocument({ data, generation, epoch: readEpoch });
-    } catch (cause) {
-      if (request === version.current && alive.current)
-        setError(describeError(cause));
-    } finally {
-      if (request === version.current && alive.current) setLoading(false);
-    }
-  }, [device.deviceId]);
+  }, [isCurrent]);
+  const read = useCallback(
+    () =>
+      runRead(readConfiguration, (data) => {
+        if (data.deviceId !== device.deviceId)
+          throw new Error("返回的设置与所选设备不一致。");
+        setDocument({ data, generation, epoch });
+      }),
+    [runRead, generation, device.deviceId, epoch],
+  );
   useEffect(() => {
-    if (runtime.status === "connected" && !running) void read();
-    return () => {
-      version.current++;
-    };
-  }, [runtime.status, runtime.generation, connection, epoch, running, read]);
+    void read();
+  }, [read]);
   function update(fn: Parameters<WorkspaceController["commit"]>[0]) {
     try {
       controller.commit(fn);
@@ -170,8 +124,6 @@ export function SettingsPanel({
   async function begin() {
     if (locked || loading || !supportsWrite || (!current && !field?.dirty))
       return;
-    const generation = runtime.generation,
-      expectedConnection = connection;
     try {
       let observed = current;
       if (
@@ -184,13 +136,13 @@ export function SettingsPanel({
           generation,
           device.deviceId,
           { type: "brightness" },
-          () => !!sameSession(generation, expectedConnection),
+          isCurrent,
         );
-        if (!sameSession(generation, expectedConnection)) return;
+        if (!isCurrent()) return;
         setDocument({
           data: observed,
           generation,
-          epoch: live.current.configurationEpochs[device.deviceId] ?? "0",
+          epoch: currentEpoch.current,
         });
       }
       if (observed) controller.commit((w) => beginBrightness(w, observed));
@@ -198,10 +150,9 @@ export function SettingsPanel({
       setActive(null);
       setError(null);
     } catch (cause) {
-      if (alive.current && live.current.generation === generation)
-        setError(describeError(cause));
+      if (isCurrent()) setError(describeError(cause));
     } finally {
-      if (alive.current) setPreparing(false);
+      if (isCurrent()) setPreparing(false);
     }
   }
   useEffect(() => {
@@ -222,18 +173,15 @@ export function SettingsPanel({
     current?: number;
     legacyConfirmed?: boolean;
   }) {
-    const generation = runtime.generation,
-      expectedConnection = connection;
+    if (locked || !ready || !supportsWrite || controller.storageError) return;
     setPreparing(true);
     setError(null);
     setReview(null);
     setActive(null);
     try {
       const data = await readConfiguration(generation, device.deviceId);
-      if (
-        !sameSession(generation, expectedConnection) ||
-        data.deviceId !== device.deviceId
-      )
+      if (!isCurrent()) return;
+      if (data.deviceId !== device.deviceId)
         throw new Error("连接已变化，请重新核对亮度。");
       const prepared = prepareBrightness(
         controller.current.current,
@@ -263,10 +211,10 @@ export function SettingsPanel({
             problem.message,
           ),
         );
-        if (alive.current) setError(problem.message);
+        if (isCurrent()) setError(problem.message);
       }
     } catch (cause) {
-      if (!alive.current) return;
+      if (!isCurrent()) return;
       if (cause instanceof BrightnessChanged)
         setReview({ current: cause.current });
       else if (
@@ -281,7 +229,7 @@ export function SettingsPanel({
         setReview({ legacy: true });
       else setError(describeError(cause));
     } finally {
-      if (alive.current) setPreparing(false);
+      if (isCurrent()) setPreparing(false);
     }
   }
   function adopt(value: number) {

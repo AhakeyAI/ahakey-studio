@@ -118,6 +118,42 @@ test(
       expect(await requests(page)).toEqual([]);
     });
 
+    await test.step("a keyboard reconnect during preflight invalidates the write but preserves the draft", async () => {
+      await editKey(page);
+      await key(page).selectOption("5");
+      await page.evaluate(() => {
+        const w = window as any;
+        const api = w.__TAURI_INTERNALS__;
+        const invoke = api.invoke;
+        api.invoke = async (command: string, args: unknown) => {
+          if (command !== "runtime_configuration") return invoke(command, args);
+          api.invoke = invoke;
+          const old = await invoke(command, args);
+          await new Promise<void>((resolve) => {
+            w.finishPreflight = resolve;
+          });
+          return old;
+        };
+      });
+      await write(page);
+      await page.evaluate(() => {
+        (window as any).studioTest.updateDevice({
+          connectionState: "disconnected",
+        });
+      });
+      const offline = page.getByText("设备尚未就绪，可以继续编辑本地草稿。");
+      await expect(offline).toBeVisible();
+      await page.evaluate(() => {
+        (window as any).studioTest.updateDevice({ connectionState: "ready" });
+      });
+      await expect(offline).toBeHidden();
+      await page.evaluate(() => (window as any).finishPreflight());
+      await expect(key(page)).toHaveValue("5");
+      expect(await requests(page)).toEqual([]);
+      await write(page);
+      await expect.poll(async () => (await requests(page)).length).toBe(1);
+    });
+
     await test.step("single-key write freezes action and description and offers continue or finish", async () => {
       await editKey(page);
       await key(page).selectOption("5");

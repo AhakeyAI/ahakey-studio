@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEditorSession } from "../workspace/useEditorSession";
+import { useCallback, useEffect, useState } from "react";
 import {
   describeError,
   editLever,
@@ -55,28 +56,24 @@ export function LeverPanel({
   controller: WorkspaceController;
 }) {
   const [editing, setEditing] = useState(false),
-    [reading, setReading] = useState(false),
     [preparing, setPreparing] = useState(false),
     [error, setError] = useState<string | null>(null),
     [active, setActive] = useState<string | null>(null);
-  const readVersion = useRef(0);
-  const alive = useRef(true),
-    live = useRef(runtime);
-  live.current = runtime;
-  const ready =
-    runtime.status === "connected" && device.connectionState === "ready";
-  const connection = device.information?.connectionId;
+  const {
+    generation,
+    connection,
+    ready,
+    running,
+    loading: reading,
+    isCurrent,
+    runRead,
+  } = useEditorSession(runtime, device, setError);
   const current = ready ? observed(device) : null;
   const draft = controller.workspace.leverDrafts[device.deviceId];
   const task = controller.workspace.leverTasks.find(
     (t) => t.request.operationId === active,
   );
   const outcome = task?.reconciled ? task : null;
-  const running = runtime.inspection?.snapshot.operations.some(
-    (op) =>
-      op.deviceId === device.deviceId &&
-      ["accepted", "running"].includes(op.status),
-  );
   const locked =
     !!running ||
     preparing ||
@@ -87,52 +84,28 @@ export function LeverPanel({
     ? validatePositions(draft.positions)
     : "先读取当前绑定。";
   useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-      readVersion.current++;
-    };
-  }, []);
-  useEffect(() => {
-    readVersion.current++;
-    setReading(false);
+    setPreparing(false);
     setEditing(false);
     setActive(null);
     setError(null);
-  }, [connection, runtime.generation]);
-  const refresh = useCallback(async () => {
-    if (live.current.status !== "connected") return;
-    const generation = live.current.generation;
-    const version = ++readVersion.current;
-    setReading(true);
-    setError(null);
-    try {
-      const result = await readLever(generation, device.deviceId);
-      const connectedDevice = live.current.inspection?.snapshot.devices.find(
-        (d) => d.deviceId === device.deviceId,
-      );
-      if (
-        !alive.current ||
-        version !== readVersion.current ||
-        live.current.generation !== generation ||
-        connectedDevice?.connectionState !== "ready" ||
-        connectedDevice.information?.connectionId !==
-          result.information?.connectionId
-      )
-        return;
-      const value = observed(result);
-      if (value)
-        controller.commit((w) => beginDraft(w, device.deviceId, value));
-    } catch (cause) {
-      if (alive.current && version === readVersion.current)
-        setError(describeError(cause));
-    } finally {
-      if (alive.current && version === readVersion.current) setReading(false);
-    }
-  }, [controller.commit, device.deviceId]);
+  }, [isCurrent]);
+  const { commit } = controller;
+  const refresh = useCallback(
+    () =>
+      runRead(readLever, (result) => {
+        if (
+          result.deviceId !== device.deviceId ||
+          result.information?.connectionId !== connection
+        )
+          throw new Error("连接已变化，请重新读取拨杆绑定。");
+        const value = observed(result);
+        if (value) commit((w) => beginDraft(w, device.deviceId, value));
+      }),
+    [runRead, device.deviceId, connection, commit],
+  );
   useEffect(() => {
-    if (ready && supportsRead && !running) void refresh();
-  }, [ready, supportsRead, connection, runtime.generation, refresh]);
+    if (supportsRead) void refresh();
+  }, [supportsRead, refresh]);
   const begin = useCallback(() => {
     if (locked || reading || !current) return;
     try {
@@ -171,30 +144,25 @@ export function LeverPanel({
   async function save(reviewed?: LeverPosition[]) {
     if (locked || reading || !ready || !draft || invalid || !supportsWrite)
       return;
-    const snapshot = structuredClone(draft),
-      generation = runtime.generation;
+    const snapshot = structuredClone(draft);
     setPreparing(true);
     setActive(null);
     setError(null);
     try {
       const actual = await readLever(generation, device.deviceId);
-      if (!alive.current) return;
+      if (!isCurrent()) return;
       if (
-        generation !== live.current.generation ||
-        live.current.status !== "connected" ||
         actual.deviceId !== device.deviceId ||
         !observed(actual) ||
-        !actual.information ||
-        live.current.inspection?.snapshot.devices.find(
-          (d) => d.deviceId === device.deviceId,
-        )?.information?.connectionId !== actual.information?.connectionId
+        !connection ||
+        actual.information?.connectionId !== connection
       )
         throw new Error("连接已变化，请重新读取拨杆绑定。");
       const task: LeverTask = {
         request: {
           operationId: crypto.randomUUID(),
           deviceId: device.deviceId,
-          connectionId: actual.information.connectionId,
+          connectionId: connection,
           baseline: structuredClone(reviewed ?? snapshot.baseline),
           positions: snapshot.positions,
         },
@@ -225,9 +193,9 @@ export function LeverPanel({
         throw cause;
       }
     } catch (cause) {
-      if (alive.current) setError(describeError(cause));
+      if (isCurrent()) setError(describeError(cause));
     } finally {
-      if (alive.current) setPreparing(false);
+      if (isCurrent()) setPreparing(false);
     }
   }
   const values = editing ? draft?.positions : current;
