@@ -1,5 +1,5 @@
 //! Apply one ordered event to the retained snapshot without touching the socket.
-use crate::runtime_client::{ClientError, Device, Inspection, Operation};
+use crate::runtime_client::{ClientError, Device, Inspection, Operation, Snapshot};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -67,58 +67,55 @@ impl ClientView {
             ));
         }
         let kind = event["type"].as_str().ok_or_else(ClientError::protocol)?;
+        let snapshot = &mut inspection.snapshot;
+        let replace = |field: &mut Option<Value>, valid: fn(&Value) -> bool| {
+            let data = &event["data"];
+            if !valid(data) {
+                return Err(ClientError::protocol());
+            }
+            *field = Some(data.clone());
+            Ok(true)
+        };
         let changed = match kind {
-            "hooks.changed" => {
-                inspection.snapshot.hooks = Some(event["data"].clone());
-                true
-            }
-            "ahatype.changed" => {
-                inspection.snapshot.ahatype = Some(event["data"].clone());
-                true
-            }
-            "voice.changed" => {
-                inspection.snapshot.voice = Some(event["data"].clone());
-                true
-            }
-
+            "hooks.changed" => replace(&mut snapshot.hooks, Snapshot::valid_hooks)?,
+            "ahatype.changed" => replace(&mut snapshot.ahatype, Snapshot::valid_account)?,
+            "voice.changed" => replace(&mut snapshot.voice, Snapshot::valid_voice)?,
+            "discovery.changed" => replace(&mut snapshot.discovery, Snapshot::valid_discovery)?,
             "input.changed" => {
-                inspection.snapshot.input = Some(
+                snapshot.input = Some(
                     serde_json::from_value(event["data"].clone())
                         .map_err(|_| ClientError::protocol())?,
                 );
                 true
             }
-            "discovery.changed" => {
-                inspection.snapshot.discovery = Some(event["data"].clone());
-                true
-            }
             "device.changed" => {
                 let device: Device = serde_json::from_value(event["data"].clone())
                     .map_err(|_| ClientError::protocol())?;
-                if let Some(current) = inspection
-                    .snapshot
+                if let Some(current) = snapshot
                     .devices
                     .iter_mut()
                     .find(|current| current.device_id == device.device_id)
                 {
                     *current = device;
                 } else {
-                    inspection.snapshot.devices.push(device);
+                    snapshot.devices.push(device);
                 }
                 true
             }
             "operation.changed" => {
                 let operation: Operation = serde_json::from_value(event["data"].clone())
                     .map_err(|_| ClientError::protocol())?;
-                if let Some(current) = inspection
-                    .snapshot
+                if let Some(current) = snapshot
                     .operations
                     .iter_mut()
                     .find(|current| current.operation_id == operation.operation_id)
                 {
+                    if current.device_id != operation.device_id {
+                        return Err(ClientError::protocol());
+                    }
                     *current = operation;
                 } else {
-                    inspection.snapshot.operations.push(operation);
+                    snapshot.operations.push(operation);
                 }
                 true
             }
@@ -133,7 +130,7 @@ impl ClientView {
             _ => false, // Unknown events advance the cursor without notifying observers.
         };
         // Invalid events must never advance the retained snapshot's cursor.
-        inspection.snapshot.sequence = sequence.to_string();
+        snapshot.sequence = sequence.to_string();
         Ok(changed)
     }
 }

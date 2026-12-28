@@ -171,19 +171,98 @@ async fn response_order_sequence_gaps_and_reconnect_without_replay() {
             .await;
             assert_eq!(view.configuration_epochs["x1-test"], "1");
             let mut view = view;
-            let malformed = event(
+            let mut mismatched = self::operation();
+            mismatched["deviceId"] = json!("other-keyboard");
+            for (kind, payload) in [
+                ("operation.changed", mismatched),
+                ("voice.changed", json!({"preferences":null})),
+                (
+                    "hooks.changed",
+                    json!({"preferences":{},"sessions":[],"approvals":[null]}),
+                ),
+                ("ahatype.changed", json!({})),
+                ("discovery.changed", json!({"status":false})),
+                ("input.changed", json!({"permission": "denied"})),
+                ("voice.changed", Value::Null),
+                ("hooks.changed", json!([])),
+                ("ahatype.changed", json!(false)),
+                ("discovery.changed", json!("waiting")),
+            ] {
+                let malformed = event("instance-a", 3, kind, payload);
+                assert_eq!(
+                    view.apply_event("subscription-a", &malformed["params"])
+                        .unwrap_err()
+                        .code,
+                    "INVALID_RESPONSE",
+                    "{kind}"
+                );
+            }
+            let stale = event(
                 "instance-a",
-                3,
-                "input.changed",
-                json!({"permission": "denied"}),
+                1,
+                "discovery.changed",
+                json!({"status":"error"}),
             );
-            assert_eq!(
-                view.apply_event("subscription-a", &malformed["params"])
-                    .unwrap_err()
-                    .code,
-                "INVALID_RESPONSE",
+            assert!(
+                !view
+                    .apply_event("subscription-a", &stale["params"])
+                    .unwrap()
             );
-            assert_eq!(view.inspection.unwrap().snapshot.sequence, "2");
+            let snapshot = view.inspection.unwrap().snapshot;
+            assert_eq!(snapshot.discovery.unwrap()["status"], "waiting");
+            assert_eq!(snapshot.sequence, "2");
+        },
+    )
+    .await;
+
+    // Deterministically cover the case where both the socket and the timer are ready.
+    for (method, unknown) in [
+        (Method::OPERATION, false),
+        (Method::CONNECT, true),
+        (Method::DISCONNECT, true),
+    ] {
+        let (reply, result) = oneshot::channel();
+        let mut request = Pending::new(method, &json!({}), reply);
+        request.deadline = tokio::time::Instant::now();
+        request.complete(json!({"jsonrpc":"2.0","result":{}}));
+        let timeout = result.await.unwrap().unwrap_err();
+        assert_eq!(timeout.code, "REQUEST_TIMEOUT");
+        assert_eq!(timeout.outcome_unknown, unknown);
+    }
+
+    // A matching transport id must not let another operation's receipt settle a write.
+    with_session(
+        async move |socket| {
+            let rejected = json!({"code":-32000,"message":"BUSY","data":{"code":"BUSY"}});
+            for mut frame in [
+                json!({"result":{"operationId":"task-b","status":"accepted"}}),
+                json!({"result":null}),
+                json!({"error":null}),
+                json!({"error":rejected,"result":{"operationId":"task-a","status":"accepted"}}),
+                json!({"error":rejected}),
+                json!({"result":{"operationId":"task-b","status":"completed"}}),
+            ] {
+                let request = receive(socket).await;
+                frame["jsonrpc"] = json!("2.0");
+                frame["id"] = request["id"].clone();
+                send_json(socket, frame).await;
+            }
+        },
+        async move |client, view| {
+            for _ in 0..4 {
+                let error = client.keymap(view.generation, keymap()).await.unwrap_err();
+                assert_eq!(error.code, "INVALID_RESPONSE");
+                assert!(error.outcome_unknown);
+            }
+            let busy = client.keymap(view.generation, keymap()).await.unwrap_err();
+            assert_eq!(busy.code, "BUSY");
+            assert!(!busy.outcome_unknown);
+            let lookup = client
+                .operation(view.generation, "task-a".into())
+                .await
+                .unwrap_err();
+            assert_eq!(lookup.code, "INVALID_RESPONSE");
+            assert!(!lookup.outcome_unknown);
         },
     )
     .await;

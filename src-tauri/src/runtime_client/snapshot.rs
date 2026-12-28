@@ -108,6 +108,43 @@ pub struct Snapshot {
     pub hooks: Option<Value>,
 }
 
+// These topics are extensible. Check only the structure the shared UI relies on
+// and forward additional fields unchanged, both at bootstrap and on every event.
+impl Snapshot {
+    pub(super) fn valid_topics(&self) -> bool {
+        self.voice.as_ref().is_none_or(Self::valid_voice)
+            && self.hooks.as_ref().is_none_or(Self::valid_hooks)
+            && self.ahatype.as_ref().is_none_or(Self::valid_account)
+            && self.discovery.as_ref().is_none_or(Self::valid_discovery)
+    }
+
+    pub(crate) fn valid_voice(value: &Value) -> bool {
+        value["preferences"]["enabled"].is_boolean()
+    }
+
+    pub(crate) fn valid_hooks(value: &Value) -> bool {
+        value["preferences"].is_object()
+            && value["sessions"]
+                .as_array()
+                .is_some_and(|items| items.iter().all(Value::is_object))
+            && value["approvals"].as_array().is_some_and(|items| {
+                items.iter().all(|item| {
+                    item["requestId"].is_string()
+                        && item["context"].is_object()
+                        && item["decision"].is_string()
+                })
+            })
+    }
+
+    pub(crate) fn valid_account(value: &Value) -> bool {
+        value["loggedIn"].is_boolean() && value["enabled"].is_boolean()
+    }
+
+    pub(crate) fn valid_discovery(value: &Value) -> bool {
+        value["status"].is_string()
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Inspection {

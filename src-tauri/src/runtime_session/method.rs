@@ -48,8 +48,8 @@ impl Method {
     pub(super) const READ_COMPONENT: Self = Self::read("configuration.readComponent");
     pub(super) const CANCEL_READ: Self = Self::read("configuration.cancelRead");
     pub(super) const SCAN: Self = Self::read("device.scan");
-    pub(super) const CONNECT: Self = Self::read("device.connect");
-    pub(super) const DISCONNECT: Self = Self::read("device.disconnect");
+    pub(super) const CONNECT: Self = Self::mutation("device.connect");
+    pub(super) const DISCONNECT: Self = Self::mutation("device.disconnect");
     pub(super) const PATCH: Self = Self::mutation("configuration.patch");
     pub(super) const EDIT_BRIGHTNESS: Self = Self::mutation("brightness.edit");
     pub(super) const EDIT_KEYMAP: Self = Self::mutation("keymap.edit");
@@ -94,6 +94,7 @@ impl Method {
             ("voice.handoff", "prepare" | "verify") => Self::read("voice.handoff").seconds(140),
             ("voice.handoff", _) => Self::mutation("voice.handoff"),
             ("voice.configure", _) => Self::mutation("voice.configure"),
+            ("voice.control", "refresh") => Self::read("voice.control"),
             ("voice.control", _) => Self::mutation("voice.control"),
             ("voice.transcript", "read") => Self::read("voice.transcript"),
             ("voice.transcript", _) => Self::mutation("voice.transcript"),
@@ -123,6 +124,8 @@ fn deadlines_and_uncertain_outcomes_follow_the_action() {
         ("voice.initialize", "verify", 120, Effect::Read),
         ("voice.initialize", "prepare", 35, Effect::Read),
         ("voice.initialize", "initialize", 15, Effect::Mutation),
+        ("voice.control", "refresh", 15, Effect::Read),
+        ("voice.control", "start", 15, Effect::Mutation),
         ("voice.transcript", "read", 15, Effect::Read),
         ("voice.transcript", "edit", 15, Effect::Mutation),
         ("voice.transcript", "copy", 15, Effect::Mutation),

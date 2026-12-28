@@ -113,15 +113,7 @@ impl Driver {
             .await
             .err();
         for (_, request) in pending {
-            let mutation = request.effect.may_have_changed_state();
-            let message = if mutation {
-                "Runtime 连接中断。写入任务将按原任务 ID 核对结果。"
-            } else {
-                "Runtime 连接中断，请重新读取。"
-            };
-            let _ = request.reply.send(Err(
-                ClientError::new("CONNECTION_LOST", message).unknown(mutation)
-            ));
+            request.disconnected();
         }
         // Closing the socket never stops or replays a Runtime operation.
         let _ = tokio::time::timeout(Duration::from_millis(250), socket.close(None)).await;
@@ -164,13 +156,7 @@ impl Driver {
                 _ = tokio::time::sleep_until(deadline) => {
                     let now = Instant::now();
                     for (_, request) in pending.extract_if(|_, request| request.deadline <= now) {
-                        let mutation = request.effect.may_have_changed_state();
-                        let message = if mutation {
-                            "Runtime 响应超时。写入任务请查询原任务结果。"
-                        } else {
-                            "读取超时，请重新检查设备。"
-                        };
-                        let _ = request.reply.send(Err(ClientError::new("REQUEST_TIMEOUT", message).unknown(mutation)));
+                        request.expire();
                     }
                     if now >= heartbeat {
                         if now.duration_since(received) >= HEARTBEAT * 3 { return Err(ClientError::disconnected()); }
@@ -239,19 +225,18 @@ impl Driver {
         }
         if let Some(id) = value["id"].as_str() {
             if let Some(request) = pending.remove(id) {
-                let result = rpc_result(&value).map_err(|error| {
-                    if error.code == "INVALID_RESPONSE" {
-                        error.unknown(request.effect.may_have_changed_state())
-                    } else {
-                        error
-                    }
-                });
-                let _ = request.reply.send(result);
+                request.complete(value);
             }
-        } else if value["method"] == "runtime.event"
-            && self.view.apply_event(subscription, &value["params"])?
-        {
-            self.publish();
+        } else if value["method"] == "runtime.event" {
+            if value.get("id").is_some()
+                || value.get("error").is_some()
+                || value.get("result").is_some()
+            {
+                return Err(ClientError::protocol());
+            }
+            if self.view.apply_event(subscription, &value["params"])? {
+                self.publish();
+            }
         }
         Ok(())
     }
@@ -262,33 +247,4 @@ async fn send(socket: &mut Socket, message: Message) -> Result<(), ClientError> 
         .await
         .map_err(|_| ClientError::disconnected())?
         .map_err(|_| ClientError::disconnected())
-}
-
-fn rpc_result(value: &Value) -> Result<Value, ClientError> {
-    if let Some(error) = value.get("error") {
-        let code = error["data"]["code"]
-            .as_str()
-            .filter(|code| {
-                code.len() <= 64 && code.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
-            })
-            .unwrap_or("RPC_FAILED");
-        let message = match code {
-            "CONNECTION_CHANGED" => "设备连接已变化，请重新读取并核对。",
-            "LEVER_CONFLICT" => "拨杆绑定已变化，请核对键盘当前值。",
-            "LEVER_READBACK_MISMATCH" => "写入已应答，但拨杆绑定读回不一致。",
-            "BASE_CONFLICT" => "键盘配置已变化，请重新读取并核对本次修改。",
-            "BUSY" => "设备正在执行其他任务，请等待任务结束。",
-            "DEVICE_NOT_READY" => "键盘尚未就绪，请等待设备连接。",
-            "OPERATION_NOT_FOUND" => "Runtime 中没有找到这个任务，请保留原记录并核对。",
-            "INVALID_PARAMS" => "提交的键位设置无效，请检查键码和宏步骤。",
-            "CAPABILITY_UNVERIFIED" => "尚未核对当前连接的 Voice 路由，请重新读取设备设置。",
-            "UNSUPPORTED_CAPABILITY" => "当前 Runtime 或固件不支持这项操作。",
-            _ => "Runtime 未能执行这项操作。",
-        };
-        return Err(ClientError::new(code, message));
-    }
-    value
-        .get("result")
-        .cloned()
-        .ok_or_else(ClientError::protocol)
 }

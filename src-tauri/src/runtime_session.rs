@@ -2,6 +2,7 @@
 mod commands;
 mod driver;
 mod method;
+mod pending;
 mod requests;
 mod view;
 
@@ -13,13 +14,11 @@ pub use requests::{
 pub use view::ClientView;
 
 use crate::runtime_client::ClientError;
-use method::{Effect, Method};
+use method::Method;
+use pending::Pending;
 use serde_json::Value;
 use std::path::PathBuf;
-use tokio::{
-    sync::{mpsc, oneshot, watch},
-    time::Instant,
-};
+use tokio::sync::{mpsc, oneshot, watch};
 
 #[derive(Clone)]
 pub struct RuntimeSession {
@@ -36,12 +35,6 @@ enum Command {
     Request(Request),
     Reconnect,
 }
-struct Pending {
-    effect: Effect,
-    deadline: Instant,
-    reply: oneshot::Sender<Result<Value, ClientError>>,
-}
-
 impl RuntimeSession {
     pub fn new(path: PathBuf) -> (Self, Driver) {
         let initial = ClientView::connecting();
@@ -67,11 +60,7 @@ impl RuntimeSession {
         params: Value,
     ) -> Result<Value, ClientError> {
         let (reply, result) = oneshot::channel();
-        let pending = Pending {
-            effect: method.effect,
-            deadline: Instant::now() + method.timeout,
-            reply,
-        };
+        let pending = Pending::new(method, &params, reply);
         self.sender
             .try_send(Command::Request(Request {
                 method: method.name,

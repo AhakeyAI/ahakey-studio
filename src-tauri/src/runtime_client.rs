@@ -1,5 +1,7 @@
 //! Native Runtime discovery and authenticated session bootstrap. Discovery credentials never cross the WebView boundary.
+mod reply;
 mod snapshot;
+pub(crate) use reply::Reply;
 pub use snapshot::{
     ConfigurationProgress, Device, InputDevice, InputState, Inspection, Operation, Protocol,
     Snapshot,
@@ -209,7 +211,11 @@ async fn connect_inner(path: &Path) -> Result<Connection, ClientError> {
     .await?;
     let snapshot: Snapshot = serde_json::from_value(subscription["snapshot"].clone())
         .map_err(|_| ClientError::protocol())?;
-    if snapshot.instance_id != hello.instance_id || snapshot.sequence.parse::<u64>().is_err() {
+    if hello.instance_id.is_empty()
+        || snapshot.instance_id != hello.instance_id
+        || snapshot.sequence.parse::<u64>().is_err()
+        || !snapshot.valid_topics()
+    {
         return Err(ClientError::protocol());
     }
     let subscription_id = subscription["subscriptionId"]
@@ -252,25 +258,20 @@ async fn call(
                 if response["id"].as_str() != Some(id) {
                     continue;
                 }
-                if response["jsonrpc"] != "2.0" {
-                    return Err(ClientError::protocol());
-                }
-                if response.get("error").is_some() {
-                    return Err(match response["error"]["data"]["code"].as_str() {
-                        Some("PERMISSION_DENIED") => {
+                return match Reply::decode(response) {
+                    Reply::Result(value) => Ok(value),
+                    Reply::Invalid => Err(ClientError::protocol()),
+                    Reply::Rejected(code) => Err(match code.as_str() {
+                        "PERMISSION_DENIED" => {
                             ClientError::new("AUTH_FAILED", "Runtime 认证失败，请重新读取状态。")
                         }
-                        Some("PROTOCOL_MISMATCH") => ClientError::new(
+                        "PROTOCOL_MISMATCH" => ClientError::new(
                             "PROTOCOL_MISMATCH",
                             "当前 Runtime 协议版本与 Studio 不兼容。",
                         ),
                         _ => ClientError::new("RPC_FAILED", "Runtime 未能返回状态，请重试。"),
-                    });
-                }
-                return response
-                    .get("result")
-                    .cloned()
-                    .ok_or_else(ClientError::protocol);
+                    }),
+                };
             }
             Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
                 socket
