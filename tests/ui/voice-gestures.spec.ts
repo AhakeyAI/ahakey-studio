@@ -151,6 +151,9 @@ test("Gesture settings validate threshold, input ownership and recording state",
     await expect(
       page.getByText("语音键已按下，正在判断短按或长按…"),
     ).toBeVisible();
+    await expect(page.locator(".voice-status strong")).toHaveText(
+      "语音键已按下",
+    );
     await expect(page.getByLabel("录音方式")).toBeDisabled();
     await expect(page.getByRole("button", { name: "开始试录" })).toBeDisabled();
     await expect(
@@ -162,6 +165,18 @@ test("Gesture settings validate threshold, input ownership and recording state",
         gesture: "longPress",
         status: "recording",
         sessionId: "voice-a",
+        capturePhase: "starting",
+      }),
+    );
+    await expect(page.locator(".voice-status strong")).toHaveText(
+      "正在启动麦克风",
+    );
+    await expect(
+      page.getByText("长按录音，松开结束", { exact: true }),
+    ).toHaveCount(0);
+    await page.evaluate(() =>
+      (window as unknown as { voiceTest: VoiceHarness }).voiceTest.update({
+        capturePhase: "recording",
       }),
     );
     await expect(
@@ -173,11 +188,30 @@ test("Gesture settings validate threshold, input ownership and recording state",
         status: "finalizing",
       }),
     );
+    await expect(page.locator(".voice-status strong")).toHaveText(
+      "正在完成转写",
+    );
+    await expect(
+      page.getByText("长按录音，松开结束", { exact: true }),
+    ).toHaveCount(0);
     await expect(page.getByLabel("录音方式")).toBeDisabled();
     await expect(page.getByRole("button", { name: "开始试录" })).toBeEnabled();
     await expect(
       page.getByRole("button", { name: "结束录音", exact: true }),
     ).toBeDisabled();
+    await page.evaluate(() =>
+      (window as unknown as { voiceTest: VoiceHarness }).voiceTest.update({
+        status: "idle",
+        microphone: "denied",
+        gesture: null,
+        sessionId: null,
+        capturePhase: null,
+      }),
+    );
+    await expect(page.getByRole("button", { name: "开始试录" })).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "请求麦克风与语音权限" }),
+    ).toBeEnabled();
   });
 
   await test.step("invalid thresholds cannot be saved and a missing bound keyboard stays explicit", async () => {

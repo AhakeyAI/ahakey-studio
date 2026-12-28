@@ -1,3 +1,4 @@
+import { voiceActivity } from "../../runtime/voiceState";
 import {
   createContext,
   useContext,
@@ -89,10 +90,7 @@ function useController(runtime: ClientView, active: boolean) {
               (settings.active === null ? "请先启动 Studio 后台。" : null))));
   const voice = snapshot?.voice;
   const occupied =
-    voice?.pressPending ||
-    ["recording", "finalizing", "processing", "inserting"].includes(
-      voice?.status ?? "",
-    ) ||
+    voiceActivity(voice).active ||
     snapshot?.operations.some((op) =>
       ["accepted", "running"].includes(op.status),
     ) ||

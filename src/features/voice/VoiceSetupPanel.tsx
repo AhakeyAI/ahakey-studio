@@ -1,3 +1,4 @@
+import { voiceActivity } from "../../runtime/voiceState";
 import { InputProgress, useInput } from "../../platform";
 import { VoiceInitializationPanel } from "./VoiceInitializationPanel";
 import { useEffect, useRef, useState } from "react";
@@ -74,11 +75,7 @@ export function VoiceSetupPanel({
     runtime.status === "connected" &&
     device?.connectionState === "ready" &&
     !!connection;
-  const active =
-    view?.pressPending ||
-    ["recording", "finalizing", "processing", "inserting"].includes(
-      view?.status ?? "",
-    );
+  const { active } = voiceActivity(view);
   const complete =
     plan?.modes.length === 4 && plan.modes.every((m) => !!m.route);
   const app = plan?.modes.some(

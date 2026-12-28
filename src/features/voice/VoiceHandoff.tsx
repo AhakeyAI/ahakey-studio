@@ -1,3 +1,4 @@
+import { voiceActivity } from "../../runtime/voiceState";
 import { useState } from "react";
 import type { ClientView, Device, Operation } from "../../runtime/types";
 import {
@@ -32,6 +33,7 @@ export function VoiceHandoff({
 }) {
   const snap = runtime.inspection?.snapshot;
   const voice = snap?.voice;
+  const { active } = voiceActivity(voice);
   const connection = device.information?.connectionId;
   const [choice, choose] = useState<Choice>("local");
   const [input, pick] = useState(
@@ -116,6 +118,7 @@ export function VoiceHandoff({
     voice.accessibility;
   const canSubmit = !!(
     online &&
+    !active &&
     permission &&
     inputReady &&
     preview?.connectionId === connection &&
@@ -134,7 +137,14 @@ export function VoiceHandoff({
     !!snap?.ahatype?.enabled === (status.choice === "cloud")
   );
   async function request(action: "prepare" | "apply" | "verify") {
-    if (!online || busy || pending || missing) return;
+    if (
+      !online ||
+      busy ||
+      pending ||
+      missing ||
+      (active && action !== "verify")
+    )
+      return;
     let params: VoiceHandoffRequest;
     if (action === "prepare") {
       params = { action, deviceId: device.deviceId };
@@ -210,7 +220,7 @@ export function VoiceHandoff({
         <div className="voice-actions">
           <button
             className="secondary-button"
-            disabled={!online || busy || pending || missing}
+            disabled={!online || busy || pending || missing || active}
             onClick={() => request("prepare")}
           >
             检查四模式绑定
@@ -234,6 +244,7 @@ export function VoiceHandoff({
             </button>
           )}
         </div>
+        {active && <p>请先结束语音会话，再检查或接管 Voice 键。</p>}
         {known.length > 1 && (
           <label className="field-label">
             接管记录

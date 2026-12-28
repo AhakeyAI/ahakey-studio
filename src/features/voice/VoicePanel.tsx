@@ -3,11 +3,7 @@ import { VoiceSetupPanel } from "./VoiceSetupPanel";
 import { ahaTypeError } from "../ahatype/model";
 import { DeferredTranscripts } from "./DeferredTranscripts";
 import { useState } from "react";
-import type {
-  ClientView,
-  VoicePreferences,
-  VoiceView,
-} from "../../runtime/types";
+import type { ClientView, VoicePreferences } from "../../runtime/types";
 import {
   describeError,
   voiceRequest,
@@ -15,66 +11,8 @@ import {
   type SettingsPane,
 } from "../../runtime/client";
 
-const statuses: Record<string, string> = {
-  unavailable: "语音组件未就绪",
-  idle: "就绪",
-  recording: "正在录音",
-  finalizing: "正在完成转写",
-  processing: "AhaType 整理中",
-  inserting: "正在输出",
-  completed: "转写完成",
-  failed: "未完成",
-};
-export function voiceStatus(view?: VoiceView | null) {
-  if (platform.localWhisper && view?.status === "idle") {
-    if (view.speech === "loading" || view.speech === "downloading")
-      return "正在准备模型";
-    if (view.speech !== "granted") return "模型未就绪";
-    if (view.microphone !== "granted") return "麦克风未就绪";
-  }
-  return statuses[view?.status ?? "unavailable"] ?? view?.status ?? "未就绪";
-}
-const permissions: Record<string, string> = {
-  unknown: "未知",
-  notDetermined: "待授权",
-  granted: "已授权",
-  denied: "未授权",
-};
-const errors: Record<string, string> = {
-  VOICE_UNAVAILABLE: "语音组件未就绪，请更新并重启 Runtime。",
-  VOICE_PERMISSION_REQUIRED: platform.localWhisper
-    ? "请先准备本地模型并检查默认麦克风。"
-    : "请先授予麦克风与语音识别权限。",
-  VOICE_MICROPHONE_DENIED: "请在 Windows 设置中允许桌面应用访问麦克风。",
-  VOICE_DEVICE_NOT_READY:
-    "关联键盘尚未连接，或当前模式尚未读取。请连接后再保存。",
-  VOICE_INPUT_REQUIRED: "请启用后台输入监听，并选择当前 AhaKey 输入设备。",
-  VOICE_INPUT_NOT_READY: "请先松开键盘按键，确认输入监听正常后再启用。",
-  VOICE_INPUT_LOST:
-    "输入设备断开或监听停止，等待已绑定设备恢复；没有稳定身份时请重新选择。",
-  VOICE_BUSY: "当前语音会话尚未结束。",
-  VOICE_SESSION_CHANGED: "语音会话已变化，请查看当前状态。",
-  VOICE_OFFLINE_UNAVAILABLE: "当前语言没有可用的本机识别能力。",
-  VOICE_RECOGNIZER_UNAVAILABLE: "当前语言的语音识别暂不可用。",
-  VOICE_MICROPHONE_UNAVAILABLE: "没有可用的麦克风输入。",
-  VOICE_RECORDING_FAILED: "无法启动麦克风录音。",
-  VOICE_RECOGNITION_FAILED: platform.localWhisper
-    ? "本地转写失败，请重新试录。"
-    : "语音识别失败，请检查权限与网络后重试。",
-  VOICE_FINALIZATION_TIMEOUT: "等待最终转写超时，结果没有自动输出。",
-  VOICE_NO_SPEECH: "没有识别到语音。",
-};
-const outputs: Record<string, string> = {
-  pasteSent: "已向原输入框发送粘贴",
-  copied: "已复制",
-  targetChanged: "输入位置已变化，请复制结果",
-  permissionRequired: "自动输入需要辅助功能权限",
-  secureField: "密码输入框不自动填入，请手动处理",
-  copyFailed: "复制失败",
-  insertFailed: platform.localWhisper
-    ? "自动粘贴失败，请复制结果。"
-    : "无法发送粘贴",
-};
+import { voiceActivity } from "../../runtime/voiceState";
+import { errors, outputs, permissions, voiceStatus } from "./presentation";
 
 export function VoicePanel({
   runtime,
@@ -111,7 +49,8 @@ export function VoicePanel({
     requestBusy ||
     !!runtime.inspection?.snapshot.operations.some(
       (op) =>
-        op.voiceInitialization && ["accepted", "running"].includes(op.status),
+        (op.voiceInitialization || op.voiceHandoff) &&
+        ["accepted", "running"].includes(op.status),
     );
   const [error, setError] = useState<string | null>(null);
   const connected = runtime.status === "connected";
@@ -120,16 +59,9 @@ export function VoicePanel({
   const threshold = draft.longPressThresholdMs ?? 500;
   const validThreshold =
     Number.isInteger(threshold) && threshold >= 200 && threshold <= 2000;
-  const active =
-    view?.pressPending ||
-    ["recording", "finalizing", "processing", "inserting"].includes(
-      view?.status ?? "",
-    );
+  const { active, recording, pending, starting, canStart, canStop } =
+    voiceActivity(view);
   const ready = connected && supported && view?.available;
-  const canRecord =
-    ready &&
-    (!platform.localWhisper ||
-      (view.microphone === "granted" && view.speech === "granted"));
   async function run(
     method: "voice.configure" | "voice.control",
     params: unknown,
@@ -192,10 +124,10 @@ export function VoicePanel({
           语音组件未就绪；模拟 Runtime 不启动真实麦克风。
         </p>
       ) : null}
-      {view?.pressPending ? (
+      {connected && pending ? (
         <p role="status">语音键已按下，正在判断短按或长按…</p>
       ) : null}
-      {view?.gesture && active ? (
+      {connected && view?.gesture && recording && !starting ? (
         <p role="status">
           {view.gesture === "longPress"
             ? "长按录音，松开结束"
@@ -205,7 +137,7 @@ export function VoicePanel({
       {platform.localWhisper ? (
         <LocalSpeech
           view={view}
-          disabled={!ready || busy || !!active}
+          disabled={!ready || busy || active}
           control={control}
           openMicrophone={() => openPermission("microphone")}
         />
@@ -213,7 +145,7 @@ export function VoicePanel({
         <div className="system-card">
           <h3>权限</h3>
           {!embedded && !hasSetup && (
-            <InputProgress disabled={busy || !!active} />
+            <InputProgress disabled={busy || active} />
           )}
           <dl className="permission-list" aria-live="polite">
             <div>
@@ -256,12 +188,7 @@ export function VoicePanel({
           </dl>
           <div className="voice-actions">
             <button
-              disabled={
-                !ready ||
-                busy ||
-                (active &&
-                  !["finalizing", "processing"].includes(view?.status ?? ""))
-              }
+              disabled={!ready || busy || active}
               onClick={() => control("permissions")}
             >
               请求麦克风与语音权限
@@ -312,25 +239,22 @@ export function VoicePanel({
       <div className="system-card">
         <h3>试录</h3>
         <p role="status">
-          {view?.capturePhase === "starting"
-            ? "正在启动麦克风，就绪后说话"
-            : voiceStatus(view)}
+          {!connected
+            ? "等待 Runtime 连接"
+            : starting
+              ? "正在启动麦克风，就绪后说话"
+              : voiceStatus(view)}
           ， 按键录音{view?.preferences.enabled ? "已启用" : "未启用"}
         </p>
         <div className="voice-actions">
           <button
-            disabled={
-              !canRecord ||
-              busy ||
-              (active &&
-                !["finalizing", "processing"].includes(view?.status ?? ""))
-            }
+            disabled={!ready || busy || !canStart}
             onClick={() => control("start")}
           >
             开始试录
           </button>
           <button
-            disabled={!ready || busy || view?.status !== "recording"}
+            disabled={!ready || busy || !canStop}
             onClick={() => control("stop")}
           >
             结束录音
@@ -371,7 +295,9 @@ export function VoicePanel({
             这段转写需要核对，请在下方保留列表中编辑并复制。
           </p>
         ) : null}
-        {view?.output ? <p>{outputs[view.output] ?? view.output}</p> : null}
+        {connected && view?.output ? (
+          <p>{outputs[view.output] ?? view.output}</p>
+        ) : null}
       </div>
       <DeferredTranscripts runtime={runtime} />
       <fieldset disabled={!ready || busy || active}>
@@ -544,7 +470,8 @@ export function VoicePanel({
         <button
           className="primary-button"
           disabled={
-            (combined && !validThreshold) || (draft.enabled && !canRecord)
+            (combined && !validThreshold) ||
+            (platform.localWhisper && draft.enabled && !canStart)
           }
           onClick={() =>
             run(

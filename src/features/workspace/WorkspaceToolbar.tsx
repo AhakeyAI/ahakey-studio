@@ -1,3 +1,4 @@
+import { voiceActivity } from "../../runtime/voiceState";
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { clear as clearClipboard } from "@tauri-apps/plugin-clipboard-manager";
@@ -11,7 +12,7 @@ import {
 import { cancelReads } from "../../runtime/reads";
 import type { ClientView } from "../../runtime/types";
 import { hasControls } from "../settings/DeviceControls";
-import { voiceStatus } from "../voice/VoicePanel";
+import { voiceStatus } from "../voice/presentation";
 import { AhaTypeControl } from "./StudioControls";
 import { leverLabel, leverPositionLabel } from "./model";
 import type { Navigation } from "./useNavigation";
@@ -43,7 +44,7 @@ export function WorkspaceToolbar({
     document.addEventListener("pointerdown", dismiss);
     return () => document.removeEventListener("pointerdown", dismiss);
   }, []);
-  const voiceView = platform.voice && runtime.inspection?.snapshot.voice;
+  const voiceView = platform.voice ? runtime.inspection?.snapshot.voice : null;
   const voice = online && voiceView ? voiceStatus(voiceView) : "未连接";
   async function reconnect(keyboard = false) {
     setReconnecting(true);
@@ -125,11 +126,7 @@ export function WorkspaceToolbar({
         <i className={"status-dot " + (online ? "green" : "orange")} />
         <span>
           <strong>
-            {online &&
-            voiceView &&
-            ["recording", "finalizing", "processing", "inserting"].includes(
-              voiceView.status,
-            )
+            {online && voiceActivity(voiceView).active
               ? voice
               : online
                 ? "键盘控制中"
