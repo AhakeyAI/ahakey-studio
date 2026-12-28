@@ -10,6 +10,17 @@ Studio 负责编辑、确认、操作记录和原生窗口。Runtime 拥有设�
 4. [Tauri 命令](../src-tauri/src/commands/device.rs) 将请求交给 [RuntimeSession](../src-tauri/src/runtime_session.rs)。会话驱动负责连接、请求关联、超时和重连。写入失去响应时按原操作 ID 查询，避免重放。
 5. [事件视图](../src-tauri/src/runtime_session/view.rs) 检查实例、订阅和事件序号。[工作区](../src/features/workspace/useWorkspace.ts) 对账任务，按键模型核对回执和草稿修订号，再更新同步状态。
 
+## 连接和任务的归属
+
+- [useEditorSession.ts](../src/features/workspace/useEditorSession.ts) 为改键、拨杆、设置和屏幕编辑器跟踪 Runtime 连接代次、设备 ID、键盘连接 ID 和就绪状态。键盘可以在 Runtime 仍在线时重连。旧连接上的预读不能授权新写入，草稿保留，重新确认后再提交。
+- [reads.ts](../src/runtime/reads.ts) 区分排队、已发送和正在取消的读取。排队时离开页面只需本地撤销。已经送出的读取按设备和请求 ID 取消。同一台键盘的新操作等待取消完成，其他键盘可继续工作。
+- [reply.rs](../src-tauri/src/runtime_client/reply.rs) 解析协议应答。[pending.rs](../src-tauri/src/runtime_session/pending.rs) 校验截止时间和操作 ID。尚未发送的写入可以明确报告未提交。已发送的写入遇到无效回执时，保留原任务 ID 供查询。
+- [snapshot.rs](../src-tauri/src/runtime_client/snapshot.rs) 定义首次连接和增量事件共用的字段检查。已知主题的数据无效或已知任务被归给其他设备时，不覆盖现有状态，也不推进事件序号。
+
+## 语音状态
+
+[voiceState.ts](../src/runtime/voiceState.ts) 统一判定按键等待、麦克风启动、录音、转写、整理和输出状态。[presentation.ts](../src/features/voice/presentation.ts) 负责界面文案。上一句转写或整理时允许开始下一次录音，设置仍锁定。按键正在判定时，试录不能抢占按键。
+
 ## 修改入口
 
 | 要做的改动 | 修改位置 | 要保持的约定 |
