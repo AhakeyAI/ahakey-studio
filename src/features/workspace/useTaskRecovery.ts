@@ -6,6 +6,7 @@ import {
   type RefObject,
 } from "react";
 import {
+  controlOperation,
   describeError,
   normalizeError,
   readOperation,
@@ -111,6 +112,33 @@ export function useTaskRecovery(
 
   const operations = runtime.inspection?.snapshot.operations;
 
+  async function controlTask(id: string, resume: boolean) {
+    const operation = operations?.find((op) => op.operationId === id);
+    const task = pendingTask(latest.current, id);
+    if (
+      status !== "connected" ||
+      !operation ||
+      (task && task.request.deviceId !== operation.deviceId)
+    )
+      return;
+    const current = start(id);
+    let receipt;
+    try {
+      receipt = await controlOperation(generation, id, resume);
+    } catch (cause) {
+      if (!current()) return;
+      const problem = normalizeError(cause);
+      if (!problem.outcomeUnknown) throw cause;
+      commit((state) => markUncertain(state, id, problem.message));
+      await queryTask(id);
+      return;
+    }
+    if (!current()) return;
+    if (receipt.operationId === id && receipt.deviceId === operation.deviceId)
+      commit((state) => reconcileOperation(state, receipt));
+    await queryTask(id);
+  }
+
   useEffect(() => {
     if (status !== "connected") return;
     const snapshot = operations ?? [];
@@ -125,5 +153,5 @@ export function useTaskRecovery(
     }
   }, [status, generation, operations, latest, commit, queryTask]);
 
-  return { queryTask, submitTask };
+  return { queryTask, submitTask, controlTask };
 }

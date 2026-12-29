@@ -98,6 +98,7 @@ async function install(
       w.isTauri = true;
       w.fieldsTest = {
         state,
+        publish,
         retryRead() {
           state.document.read.attempt = 2;
           view.inspection.snapshot.devices[0].connectionState = "disconnected";
@@ -502,9 +503,54 @@ test("Brightness conflicts, legacy values and pause recovery preserve unverified
     await editBrightness(page);
     await write(page).click();
     await page.getByRole("button", { name: /^任务记录/ }).click();
+    // A replacement Runtime can return the same ID for a different keyboard.
+    // Show both records independently, never attach the foreign receipt to this draft.
+    await page.evaluate(() => {
+      const fixture = (window as any).fieldsTest;
+      fixture.state.operations[0].deviceId = "other-keyboard";
+      fixture.publish();
+    });
+    const rows = page.locator(".operation-row");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.filter({ hasText: "other-keyboard" })).toHaveCount(1);
+    await expect(
+      page.getByRole("button", { name: "暂停配置写入" }),
+    ).toHaveCount(0);
+    await page.evaluate(() => {
+      const fixture = (window as any).fieldsTest;
+      fixture.state.operations[0].deviceId = "x1";
+      fixture.publish();
+    });
+    await expect(rows).toHaveCount(1);
+    // Delay the pause reply until the subscription has delivered the new state.
+    await page.evaluate(() => {
+      const w = window as any;
+      const api = w.__TAURI_INTERNALS__;
+      const invoke = api.invoke;
+      api.invoke = async (command: string, args: any) => {
+        const result = await invoke(command, args);
+        if (command !== "runtime_control_operation") return result;
+        return new Promise((_, reject) => {
+          w.loseReply = () =>
+            reject({ message: "暂停回执超时", outcomeUnknown: true });
+        });
+      };
+    });
     await page
       .getByRole("button", { name: "暂停配置写入", exact: true })
       .click();
+    const paused = () =>
+      page.evaluate(
+        () =>
+          JSON.parse(localStorage.getItem("ahakey.studio.keymap.v1")!)
+            .settingsTasks[0].status,
+      );
+    await expect.poll(paused).toBe("paused");
+    await page.evaluate(() => (window as any).loseReply());
+    await expect(
+      page.getByRole("button", { name: "核验并继续配置", exact: true }),
+    ).toBeEnabled();
+    expect(await paused()).toBe("paused");
     await page.reload();
     await page.getByRole("button", { name: /^任务记录/ }).click();
     const sheet = page.getByRole("dialog", { name: "任务记录", exact: true });

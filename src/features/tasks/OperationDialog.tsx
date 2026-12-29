@@ -19,24 +19,23 @@ export function OperationDialog({
   onContinue?: () => void;
   onFinish?: () => void;
 }) {
-  const { busy, error, query, control } = useOperationControl(
-    id,
-    runtime,
-    controller,
-  );
+  const { busy, error, query, control } = useOperationControl(id, controller);
   const screen = controller.workspace.screenTasks.find(
     (t) => t.request.operationId === id,
   );
   const legacy = controller.workspace.oledTasks.find(
     (task) => task.request.operationId === id,
   );
-  const operation = runtime.inspection?.snapshot.operations.find(
+  const candidate = runtime.inspection?.snapshot.operations.find(
     (operation) => operation.operationId === id,
   );
   const task = screen ?? legacy;
   if (!task) return null;
+  const operation =
+    candidate?.deviceId === task.request.deviceId ? candidate : undefined;
   const online = runtime.status === "connected";
-  const status = operation?.status ?? task.status;
+  const status =
+    candidate && !operation ? "uncertain" : (operation?.status ?? task.status);
   const active = ["accepted", "running"].includes(status);
   const ready =
     online &&
@@ -82,7 +81,7 @@ export function OperationDialog({
               完成编辑
             </button>
           ) : null}
-          {active ? (
+          {operation && active ? (
             <button
               className="primary-button"
               disabled={!online || busy}
@@ -91,7 +90,7 @@ export function OperationDialog({
               {busy ? "正在请求暂停…" : "暂停写入并恢复键盘"}
             </button>
           ) : null}
-          {status === "paused" ? (
+          {operation && status === "paused" ? (
             <button
               className="primary-button"
               disabled={!ready || busy || !!controller.storageError}
@@ -100,7 +99,8 @@ export function OperationDialog({
               {busy ? "正在核对…" : "继续上传"}
             </button>
           ) : null}
-          {["pending", "uncertain"].includes(status) ? (
+          {["pending", "uncertain"].includes(status) ||
+          (!operation && (active || status === "paused")) ? (
             <button
               className="primary-button"
               disabled={!online || busy}
@@ -136,6 +136,9 @@ export function OperationDialog({
         <progress max="100" value={progress} aria-label="上传进度" />
         <strong>{progress}%</strong>
       </div>
+      {candidate && !operation ? (
+        <p role="alert">同编号任务属于另一台键盘，已保留本地草稿。</p>
+      ) : null}
       {!online ? (
         <p className="inline-notice">
           当前显示上次记录。原任务已保留，重新连接后自动核对；不会重新提交上传。

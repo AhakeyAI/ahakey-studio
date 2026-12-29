@@ -1,15 +1,10 @@
-import type { ScreenTask } from "../oled/screenModel";
-import type { LeverTask } from "../lever/model";
+import { taskKey, taskRows, type TaskRowData } from "./rows";
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import {
-  fieldLabel,
-  submittedFields,
-  type SettingsTask,
-} from "../settings/model";
+import { fieldLabel, submittedFields } from "../settings/model";
 import { useOperationControl } from "./useOperationControl";
-import type { ClientView, OledTask, Operation } from "../../runtime/types";
-import { roleNames, type LocalTask } from "../keymap/model";
+import type { ClientView } from "../../runtime/types";
+import { roleNames } from "../keymap/model";
 import type { WorkspaceController } from "../workspace/useWorkspace";
 import { targetLabel } from "../oled/model";
 
@@ -25,6 +20,9 @@ const statuses: Record<string, string> = {
   rejected: "未受理",
 };
 function TaskRow({
+  operationId: id,
+  deviceId,
+  conflict,
   operation,
   keymap,
   oled,
@@ -33,28 +31,18 @@ function TaskRow({
   lever,
   runtime,
   controller,
-}: {
-  operation?: Operation;
-  keymap?: LocalTask;
-  oled?: OledTask;
-  screen?: ScreenTask;
-  settings?: SettingsTask;
-  lever?: LeverTask;
+}: TaskRowData & {
   runtime: ClientView;
   controller: WorkspaceController;
 }) {
   const [confirmResume, setConfirmResume] = useState(false);
   const configuration = operation?.configurationProgress;
   const local = keymap ?? oled ?? screen ?? settings ?? lever;
-  const id = operation?.operationId ?? local!.request.operationId;
-  const { busy, error, query, control } = useOperationControl(
-    id,
-    runtime,
-    controller,
-  );
+  const { busy, error, query, control } = useOperationControl(id, controller);
   const status = operation?.status ?? local?.status ?? "uncertain";
   const online = runtime.status === "connected";
-  const deviceId = operation?.deviceId ?? local!.request.deviceId;
+  const canControl =
+    operation && !conflict && (oled || screen || configuration);
   const ready = runtime.inspection?.snapshot.devices.some(
     (device) =>
       device.deviceId === deviceId && device.connectionState === "ready",
@@ -97,8 +85,7 @@ function TaskRow({
             查询结果
           </button>
         ) : null}
-        {(oled || screen || configuration) &&
-        ["accepted", "running"].includes(status) ? (
+        {canControl && ["accepted", "running"].includes(status) ? (
           <button
             className="secondary-button"
             disabled={!online || busy}
@@ -107,7 +94,7 @@ function TaskRow({
             {busy ? "处理中…" : oled || screen ? "暂停上传" : "暂停配置写入"}
           </button>
         ) : null}
-        {(oled || screen || configuration) && status === "paused" ? (
+        {canControl && status === "paused" ? (
           <button
             className="secondary-button"
             disabled={!online || !ready || busy || !!controller.storageError}
@@ -119,6 +106,11 @@ function TaskRow({
           </button>
         ) : null}
       </div>
+      {conflict ? (
+        <p className="warning-text">
+          任务编号与另一台键盘的本地记录相同，已停用暂停和继续操作。
+        </p>
+      ) : null}
       {percentage != null ? (
         <div className="operation-progress">
           <progress max="100" value={percentage} aria-label="任务进度" />
@@ -148,7 +140,7 @@ function TaskRow({
           暂停保留原任务；继续前核对设备，已一致的字段会跳过。尚未确认保存的修改可能在设备断电后丢失。
         </p>
       ) : null}
-      {confirmResume ? (
+      {confirmResume && canControl && status === "paused" ? (
         <ConfirmDialog
           title="继续本次配置写入？"
           confirmLabel="核验并继续"
@@ -219,98 +211,17 @@ export function Tasks({
   controller: WorkspaceController;
 }) {
   const operations = runtime.inspection?.snapshot.operations ?? [];
-  const orphanKeys = controller.workspace.tasks.filter(
-    (task) =>
-      !operations.some((op) => op.operationId === task.request.operationId),
-  );
-  const orphanOled = controller.workspace.oledTasks.filter(
-    (task) =>
-      !operations.some((op) => op.operationId === task.request.operationId),
-  );
-  const orphanScreens = controller.workspace.screenTasks.filter(
-    (t) => !operations.some((op) => op.operationId === t.request.operationId),
-  );
-  const orphanSettings = controller.workspace.settingsTasks.filter(
-    (task) =>
-      !operations.some(
-        (operation) => operation.operationId === task.request.operationId,
-      ),
-  );
-  const orphanLever = controller.workspace.leverTasks.filter(
-    (task) =>
-      !operations.some((op) => op.operationId === task.request.operationId),
-  );
-  const count =
-    operations.length +
-    orphanKeys.length +
-    orphanOled.length +
-    orphanScreens.length +
-    orphanSettings.length +
-    orphanLever.length;
+  const rows = taskRows(controller.workspace, operations);
+  const count = rows.length;
   return (
     <section id="tasks" className="section">
       {count ? <p className="field-hint">{count} 个任务</p> : null}
       {count ? (
         <ul className="operations">
-          {orphanKeys.map((task) => (
+          {rows.map((row) => (
             <TaskRow
-              key={task.request.operationId}
-              keymap={task}
-              runtime={runtime}
-              controller={controller}
-            />
-          ))}
-          {orphanOled.map((task) => (
-            <TaskRow
-              key={task.request.operationId}
-              oled={task}
-              runtime={runtime}
-              controller={controller}
-            />
-          ))}
-          {orphanScreens.map((task) => (
-            <TaskRow
-              key={task.request.operationId}
-              screen={task}
-              runtime={runtime}
-              controller={controller}
-            />
-          ))}
-          {orphanSettings.map((task) => (
-            <TaskRow
-              key={task.request.operationId}
-              settings={task}
-              runtime={runtime}
-              controller={controller}
-            />
-          ))}
-          {orphanLever.map((task) => (
-            <TaskRow
-              key={task.request.operationId}
-              lever={task}
-              runtime={runtime}
-              controller={controller}
-            />
-          ))}
-          {operations.map((op) => (
-            <TaskRow
-              key={op.operationId}
-              operation={op}
-              screen={controller.workspace.screenTasks.find(
-                (t) => t.request.operationId === op.operationId,
-              )}
-              lever={controller.workspace.leverTasks.find(
-                (task) => task.request.operationId === op.operationId,
-              )}
-              settings={controller.workspace.settingsTasks.find(
-                (task) => task.request.operationId === op.operationId,
-              )}
-              keymap={controller.workspace.tasks.find(
-                (task) => task.request.operationId === op.operationId,
-              )}
-              oled={controller.workspace.oledTasks.find(
-                (task) => task.request.operationId === op.operationId,
-              )}
+              key={taskKey(row)}
+              {...row}
               runtime={runtime}
               controller={controller}
             />
