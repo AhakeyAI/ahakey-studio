@@ -282,3 +282,99 @@ async function editKey(page: Page) {
   await page.goto("/");
   await modify(page);
 }
+
+test("lost acknowledgements recover by original ID and delayed reads cannot undo a pause", async ({
+  page,
+}) => {
+  await installRuntime(page);
+  await page.goto("/");
+  await modify(page);
+  await key(page).selectOption("5");
+  await page.evaluate(() => {
+    const w = window as any;
+    const api = w.__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    w.lookups = [];
+    api.invoke = async (command: string, args: any) => {
+      if (command === "runtime_keymap") {
+        w.studioTest.requests.push(args.request);
+        if (w.studioTest.requests.length === 1)
+          throw { message: "未受理", outcomeUnknown: false };
+        throw { message: "应答超时", outcomeUnknown: true };
+      }
+      if (command === "runtime_operation") {
+        w.lookups.push(args.operationId);
+        return new Promise((resolve, reject) => {
+          w.expire = () => reject({ message: "查询超时" });
+          w.staleResult = () =>
+            resolve({
+              operationId: args.operationId,
+              deviceId: "mock-x1",
+              status: "failed",
+              progress: 0,
+              effect: "none",
+              errorCode: "DEVICE_TIMEOUT",
+            });
+        });
+      }
+      return invoke(command, args);
+    };
+  });
+  await write(page);
+  await expect(key(page)).toBeEnabled();
+  await expect(page.getByText("未受理", { exact: true })).toBeVisible();
+  await write(page);
+  await expect.poll(() => requests(page)).toHaveLength(2);
+  const { operationId, deviceId } = (await requests(page))[1];
+  await expect
+    .poll(() => page.evaluate(() => (window as any).lookups))
+    .toEqual([operationId]);
+  await page.evaluate(
+    (operation) => {
+      (window as any).studioTest.publishCapabilities([], {
+        operations: [operation],
+      });
+    },
+    {
+      operationId,
+      deviceId,
+      status: "paused",
+      effect: "unknown",
+      progress: 0.5,
+      errorCode: "CONFIGURATION_PAUSED",
+    },
+  );
+  const saved = () =>
+    page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem("ahakey.studio.keymap.v1")!).tasks[0]
+          .status,
+    );
+  await expect.poll(saved).toBe("paused");
+  await page.evaluate(() => (window as any).expire());
+  await expect(key(page)).toBeEnabled();
+  expect(await saved()).toBe("paused");
+  expect(await requests(page)).toHaveLength(2);
+
+  await key(page).selectOption("6");
+  await write(page);
+  await expect.poll(saved).toBe("uncertain");
+  await page.evaluate(() => (window as any).studioTest.disconnect());
+  await expect(
+    page.getByText("设备尚未就绪，可以继续编辑本地草稿。"),
+  ).toBeVisible();
+  await page.evaluate(() => (window as any).staleResult());
+  expect(await saved()).toBe("uncertain");
+  await page.reload();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          JSON.parse(localStorage.getItem("ahakey.studio.keymap.v1")!).tasks[0]
+            .message,
+      ),
+    )
+    .toBe("任务不存在");
+  expect(await saved()).toBe("uncertain");
+  expect(await requests(page)).toHaveLength(3);
+});

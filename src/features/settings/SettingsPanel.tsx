@@ -8,7 +8,6 @@ import { Dialog } from "../../components/Dialog";
 import {
   describeError,
   editBrightness,
-  normalizeError,
   readConfiguration,
 } from "../../runtime/client";
 import type {
@@ -23,7 +22,6 @@ import {
   BrightnessChanged,
   editField,
   hasPendingWrites,
-  markSettings,
   prepareBrightness,
   readbackBrightness,
   restoreSettings,
@@ -195,24 +193,7 @@ export function SettingsPanel({
         settingsTasks: [prepared, ...w.settingsTasks],
       }));
       setActive(prepared.request.operationId);
-      try {
-        const result = await editBrightness(generation, prepared.request);
-        controller.commit((w) =>
-          markSettings(w, prepared.request.operationId, result.status),
-        );
-        await controller.queryTask(prepared.request.operationId);
-      } catch (cause) {
-        const problem = normalizeError(cause);
-        controller.commit((w) =>
-          markSettings(
-            w,
-            prepared.request.operationId,
-            problem.outcomeUnknown ? "uncertain" : "rejected",
-            problem.message,
-          ),
-        );
-        if (isCurrent()) setError(problem.message);
-      }
+      await controller.submitTask(prepared.request, editBrightness);
     } catch (cause) {
       if (!isCurrent()) return;
       if (cause instanceof BrightnessChanged)

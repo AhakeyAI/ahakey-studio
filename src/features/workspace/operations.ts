@@ -51,15 +51,33 @@ export function reconcileOperation(workspace: Workspace, operation: Operation) {
   );
 }
 
+export function pendingTask(workspace: Workspace, id: string) {
+  for (const editor of editors) {
+    const task = editor
+      .pending(workspace)
+      .find((t) => t.request.operationId === id);
+    if (task) return task;
+  }
+}
+
+export function markSubmission(
+  workspace: Workspace,
+  id: string,
+  status: "accepted" | "uncertain" | "rejected",
+  message: string | null = null,
+) {
+  return editors.reduce(
+    (state, editor) => editor.mark(state, id, status, message),
+    workspace,
+  );
+}
+
 export function markUncertain(
   workspace: Workspace,
   id: string,
   message: string,
 ) {
-  return editors.reduce(
-    (state, editor) => editor.mark(state, id, "uncertain", message),
-    workspace,
-  );
+  return markSubmission(workspace, id, "uncertain", message);
 }
 
 export function recoveryIds(workspace: Workspace, operations: Operation[]) {

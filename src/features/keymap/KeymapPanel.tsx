@@ -10,7 +10,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   applyKeymap,
   describeError,
-  normalizeError,
   readConfiguration,
 } from "../../runtime/client";
 import type {
@@ -32,7 +31,6 @@ import {
   reviewVoiceBaseline,
   editDescription,
   keyId,
-  markTask,
   observedAction,
   observedKey,
   prepareTask,
@@ -238,24 +236,7 @@ export function KeymapPanel({
       );
       commit((state) => retainTask(state, task));
       setActiveTaskId(task.request.operationId);
-      try {
-        const result = await applyKeymap(generation, task.request);
-        commit((state) =>
-          markTask(state, task.request.operationId, result.status),
-        );
-        await controller.queryTask(task.request.operationId);
-      } catch (cause) {
-        const problem = normalizeError(cause);
-        commit((state) =>
-          markTask(
-            state,
-            task.request.operationId,
-            problem.outcomeUnknown ? "uncertain" : "rejected",
-            problem.message,
-          ),
-        );
-        throw cause;
-      }
+      await controller.submitTask(task.request, applyKeymap);
     } catch (cause) {
       if (!isCurrent()) return;
       if (cause instanceof KeyConflictError) setReview(cause.current);

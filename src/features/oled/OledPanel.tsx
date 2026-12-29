@@ -6,7 +6,6 @@ import {
   describeError,
   editScreen,
   limitResource,
-  normalizeError,
   prepareResource,
   readConfiguration,
   readOled,
@@ -28,7 +27,6 @@ import {
   clearScreenResource,
   adoptScreen,
   beginScreen,
-  markScreen,
   prepareScreen,
   resourceMatches,
   scopeTargets,
@@ -357,23 +355,7 @@ export function OledPanel({
       setConfirmation(null);
       setActive(proposal.request.operationId);
       setShowProgress(true);
-      try {
-        const accepted = await editScreen(generation, proposal.request);
-        controller.commit((w) =>
-          markScreen(w, proposal.request.operationId, accepted.status),
-        );
-      } catch (cause) {
-        const error = normalizeError(cause);
-        controller.commit((w) =>
-          markScreen(
-            w,
-            proposal.request.operationId,
-            error.outcomeUnknown ? "uncertain" : "rejected",
-            error.message,
-          ),
-        );
-      }
-      await controller.queryTask(proposal.request.operationId);
+      await controller.submitTask(proposal.request, editScreen);
     } catch (cause) {
       if (isCurrent()) setError(describeError(cause));
     } finally {

@@ -1,11 +1,6 @@
 import { useEditorSession } from "../workspace/useEditorSession";
 import { useCallback, useEffect, useState } from "react";
-import {
-  describeError,
-  editLever,
-  normalizeError,
-  readLever,
-} from "../../runtime/client";
+import { describeError, editLever, readLever } from "../../runtime/client";
 import type { ClientView, Device, LeverPosition } from "../../runtime/types";
 import type { WorkspaceController } from "../workspace/useWorkspace";
 import { Dialog } from "../../components/Dialog";
@@ -18,7 +13,6 @@ import {
   changePosition,
   decodeAction,
   encodeAction,
-  markLever,
   observed,
   positionLabel,
   validatePositions,
@@ -174,24 +168,7 @@ export function LeverPanel({
       };
       controller.commit((w) => ({ ...w, leverTasks: [task, ...w.leverTasks] }));
       setActive(task.request.operationId);
-      try {
-        const result = await editLever(generation, task.request);
-        controller.commit((w) =>
-          markLever(w, task.request.operationId, result.status),
-        );
-        await controller.queryTask(task.request.operationId);
-      } catch (cause) {
-        const problem = normalizeError(cause);
-        controller.commit((w) =>
-          markLever(
-            w,
-            task.request.operationId,
-            problem.outcomeUnknown ? "uncertain" : "rejected",
-            problem.message,
-          ),
-        );
-        throw cause;
-      }
+      await controller.submitTask(task.request, editLever);
     } catch (cause) {
       if (isCurrent()) setError(describeError(cause));
     } finally {
