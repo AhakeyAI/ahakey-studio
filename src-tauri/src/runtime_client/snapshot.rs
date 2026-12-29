@@ -1,6 +1,8 @@
 //! Public Runtime snapshot model shared by authenticated discovery and ordered events.
+use super::ClientError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Protocol {
@@ -108,14 +110,37 @@ pub struct Snapshot {
     pub hooks: Option<Value>,
 }
 
+impl Operation {
+    pub(crate) fn valid(&self) -> bool {
+        !self.operation_id.is_empty() && !self.device_id.is_empty() && !self.status.is_empty()
+    }
+}
+
 // These topics are extensible. Check only the structure the shared UI relies on
 // and forward additional fields unchanged, both at bootstrap and on every event.
 impl Snapshot {
     pub(super) fn valid_topics(&self) -> bool {
-        self.voice.as_ref().is_none_or(Self::valid_voice)
+        let mut ids = HashSet::new();
+        self.operations
+            .iter()
+            .all(|op| op.valid() && ids.insert(&op.operation_id))
+            && self.voice.as_ref().is_none_or(Self::valid_voice)
             && self.hooks.as_ref().is_none_or(Self::valid_hooks)
             && self.ahatype.as_ref().is_none_or(Self::valid_account)
             && self.discovery.as_ref().is_none_or(Self::valid_discovery)
+    }
+
+    /// The same operation id cannot belong to two devices in one Runtime instance.
+    pub(crate) fn operation_slot(
+        &self,
+        id: &str,
+        device: &str,
+    ) -> Result<Option<usize>, ClientError> {
+        let slot = self.operations.iter().position(|op| op.operation_id == id);
+        if slot.is_some_and(|index| self.operations[index].device_id != device) {
+            return Err(ClientError::protocol());
+        }
+        Ok(slot)
     }
 
     pub(crate) fn valid_voice(value: &Value) -> bool {

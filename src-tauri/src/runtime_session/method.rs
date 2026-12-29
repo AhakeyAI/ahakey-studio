@@ -15,11 +15,19 @@ impl Effect {
     }
 }
 
+// An editor's admission receipt cannot stand in for a journal lookup or a verification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OperationReply {
+    Receipt,
+    Record,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Method {
     pub(super) name: &'static str,
     pub(super) timeout: Duration,
     pub(super) effect: Effect,
+    pub(super) operation: Option<OperationReply>,
 }
 
 impl Method {
@@ -27,6 +35,7 @@ impl Method {
         Self {
             name,
             effect: Effect::Read,
+            operation: None,
             timeout: Duration::from_secs(15),
         }
     }
@@ -34,6 +43,18 @@ impl Method {
         Self {
             effect: Effect::Mutation,
             ..Self::read(name)
+        }
+    }
+    const fn editor(name: &'static str) -> Self {
+        Self {
+            operation: Some(OperationReply::Receipt),
+            ..Self::mutation(name)
+        }
+    }
+    const fn record(self) -> Self {
+        Self {
+            operation: Some(OperationReply::Record),
+            ..self
         }
     }
     const fn seconds(self, seconds: u64) -> Self {
@@ -50,18 +71,18 @@ impl Method {
     pub(super) const SCAN: Self = Self::read("device.scan");
     pub(super) const CONNECT: Self = Self::mutation("device.connect");
     pub(super) const DISCONNECT: Self = Self::mutation("device.disconnect");
-    pub(super) const PATCH: Self = Self::mutation("configuration.patch");
-    pub(super) const EDIT_BRIGHTNESS: Self = Self::mutation("brightness.edit");
-    pub(super) const EDIT_KEYMAP: Self = Self::mutation("keymap.edit");
-    pub(super) const APPLY_KEYMAP: Self = Self::mutation("keymap.apply");
-    pub(super) const OPERATION: Self = Self::read("operation.get");
-    pub(super) const PAUSE: Self = Self::mutation("operation.pause");
-    pub(super) const RESUME: Self = Self::mutation("operation.resume");
+    pub(super) const PATCH: Self = Self::editor("configuration.patch");
+    pub(super) const EDIT_BRIGHTNESS: Self = Self::editor("brightness.edit");
+    pub(super) const EDIT_KEYMAP: Self = Self::editor("keymap.edit");
+    pub(super) const APPLY_KEYMAP: Self = Self::editor("keymap.apply");
+    pub(super) const OPERATION: Self = Self::read("operation.get").record();
+    pub(super) const PAUSE: Self = Self::mutation("operation.pause").record();
+    pub(super) const RESUME: Self = Self::mutation("operation.resume").record();
     pub(super) const LEVER: Self = Self::read("lever.get");
-    pub(super) const EDIT_LEVER: Self = Self::mutation("lever.edit");
+    pub(super) const EDIT_LEVER: Self = Self::editor("lever.edit");
     pub(super) const OLED: Self = Self::read("oled.get");
-    pub(super) const EDIT_OLED: Self = Self::mutation("oled.edit");
-    pub(super) const UPLOAD_OLED: Self = Self::mutation("oled.upload");
+    pub(super) const EDIT_OLED: Self = Self::editor("oled.edit");
+    pub(super) const UPLOAD_OLED: Self = Self::editor("oled.upload");
     pub(super) const PREVIEW: Self = Self::read("resource.preview");
     pub(super) const LIMIT_FRAMES: Self = Self::read("resource.limitFrames");
     #[cfg(target_os = "macos")]
@@ -89,10 +110,11 @@ impl Method {
             ("voice.setup", "prepare") => Self::read("voice.setup").seconds(140),
             ("voice.setup", _) => Self::mutation("voice.setup"),
             ("voice.initialize", "prepare") => Self::read("voice.initialize").seconds(35),
-            ("voice.initialize", "verify") => Self::read("voice.initialize").seconds(120),
-            ("voice.initialize", _) => Self::mutation("voice.initialize"),
-            ("voice.handoff", "prepare" | "verify") => Self::read("voice.handoff").seconds(140),
-            ("voice.handoff", _) => Self::mutation("voice.handoff"),
+            ("voice.initialize", "verify") => Self::read("voice.initialize").seconds(120).record(),
+            ("voice.initialize", _) => Self::mutation("voice.initialize").record(),
+            ("voice.handoff", "prepare") => Self::read("voice.handoff").seconds(140),
+            ("voice.handoff", "verify") => Self::read("voice.handoff").seconds(140).record(),
+            ("voice.handoff", _) => Self::mutation("voice.handoff").record(),
             ("voice.configure", _) => Self::mutation("voice.configure"),
             ("voice.control", "refresh") => Self::read("voice.control"),
             ("voice.control", _) => Self::mutation("voice.control"),

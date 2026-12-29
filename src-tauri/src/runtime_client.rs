@@ -367,5 +367,16 @@ mod tests {
         assert!(!exposed.contains("private-token"));
         assert!(!exposed.contains("must-not-cross"));
         server.await.unwrap();
+
+        let mut snapshot = result.snapshot;
+        let op = json!({"operationId":"one","deviceId":"keyboard","status":"accepted","progress":0,"effect":"none"});
+        snapshot
+            .operations
+            .push(serde_json::from_value(op).unwrap());
+        assert!(snapshot.valid_topics());
+        let mut duplicate = snapshot.operations[0].clone();
+        duplicate.device_id = "other-keyboard".into();
+        snapshot.operations.push(duplicate);
+        assert!(!snapshot.valid_topics());
     }
 }

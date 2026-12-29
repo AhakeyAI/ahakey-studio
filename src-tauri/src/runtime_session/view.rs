@@ -105,15 +105,13 @@ impl ClientView {
             "operation.changed" => {
                 let operation: Operation = serde_json::from_value(event["data"].clone())
                     .map_err(|_| ClientError::protocol())?;
-                if let Some(current) = snapshot
-                    .operations
-                    .iter_mut()
-                    .find(|current| current.operation_id == operation.operation_id)
+                if !operation.valid() {
+                    return Err(ClientError::protocol());
+                }
+                if let Some(index) =
+                    snapshot.operation_slot(&operation.operation_id, &operation.device_id)?
                 {
-                    if current.device_id != operation.device_id {
-                        return Err(ClientError::protocol());
-                    }
-                    *current = operation;
+                    snapshot.operations[index] = operation;
                 } else {
                     snapshot.operations.push(operation);
                 }

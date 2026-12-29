@@ -177,6 +177,7 @@ impl Driver {
         if request.pending.reply.is_closed() {
             return Ok(());
         }
+        let method = request.pending.method.name;
         let rejection = if request.generation != self.view.generation {
             Some(ClientError::new(
                 "STALE_CONNECTION",
@@ -191,7 +192,7 @@ impl Driver {
             inspection
                 .methods
                 .iter()
-                .any(|method| method == request.method)
+                .any(|supported| supported == method)
         }) {
             Some(ClientError::new(
                 "UNSUPPORTED_CAPABILITY",
@@ -206,8 +207,7 @@ impl Driver {
         }
         self.serial += 1;
         let id = format!("studio-{}", self.serial);
-        let message =
-            json!({"jsonrpc":"2.0","id":id,"method":request.method,"params":request.params});
+        let message = json!({"jsonrpc":"2.0","id":id,"method":method,"params":request.params});
         // After this point, even a failed send can mean that a write reached Runtime.
         pending.insert(id, request.pending);
         send(socket, Message::Text(message.to_string().into())).await
@@ -223,11 +223,9 @@ impl Driver {
         if value["jsonrpc"] != "2.0" {
             return Err(ClientError::protocol());
         }
-        if let Some(id) = value["id"].as_str() {
-            if let Some(request) = pending.remove(id) {
-                request.complete(value);
-            }
-        } else if value["method"] == "runtime.event" {
+        // Validate notifications before correlating replies. An id on an event
+        // would otherwise consume a pending request and leave the snapshot stale.
+        if value["method"] == "runtime.event" {
             if value.get("id").is_some()
                 || value.get("error").is_some()
                 || value.get("result").is_some()
@@ -237,6 +235,15 @@ impl Driver {
             if self.view.apply_event(subscription, &value["params"])? {
                 self.publish();
             }
+        } else if let Some(id) = value["id"].as_str()
+            && let Some(request) = pending.remove(id)
+        {
+            let inspection = self
+                .view
+                .inspection
+                .as_ref()
+                .ok_or_else(ClientError::protocol)?;
+            request.complete(value, &inspection.snapshot);
         }
         Ok(())
     }

@@ -57,7 +57,7 @@ async fn bootstrap(
     let hello = receive(&mut socket).await;
     assert_eq!(hello["method"], "runtime.hello");
     assert_eq!(hello["params"]["token"], token);
-    send_json(&mut socket,json!({"jsonrpc":"2.0","id":hello["id"],"result":{"protocol":{"major":1,"minor":0},"instanceId":instance,"runtimeVersion":"0.1.0","methods":["runtime.subscribe","configuration.get","operation.get","keymap.apply","keymap.edit","lever.get","lever.edit","brightness.edit","oled.edit","resource.limitFrames","device.scan","voice.get","voice.initialize","voice.setup","voice.configure","voice.control","voice.transcript","ahatype.get","ahatype.control","configuration.readComponent"]}})).await;
+    send_json(&mut socket,json!({"jsonrpc":"2.0","id":hello["id"],"result":{"protocol":{"major":1,"minor":0},"instanceId":instance,"runtimeVersion":"0.1.0","methods":["runtime.subscribe","configuration.get","operation.get","operation.pause","operation.resume","keymap.apply","keymap.edit","lever.get","lever.edit","brightness.edit","oled.edit","resource.limitFrames","device.scan","voice.get","voice.initialize","voice.setup","voice.configure","voice.control","voice.transcript","ahatype.get","ahatype.control","configuration.readComponent"]}})).await;
     let subscribe = receive(&mut socket).await;
     assert_eq!(subscribe["method"], "runtime.subscribe");
     send_json(&mut socket,json!({"jsonrpc":"2.0","id":subscribe["id"],"result":{"subscriptionId":"subscription-a","snapshot":{"instanceId":instance,"sequence":sequence.to_string(),"devices":[],"operations":operations,"discovery":{"status":"waiting","lastScanAtMs":10,"errorCode":null,"selectedDeviceId":null}}}})).await;
@@ -173,8 +173,11 @@ async fn response_order_sequence_gaps_and_reconnect_without_replay() {
             let mut view = view;
             let mut mismatched = self::operation();
             mismatched["deviceId"] = json!("other-keyboard");
+            let mut invalid = self::operation();
+            invalid["operationId"] = json!("");
             for (kind, payload) in [
                 ("operation.changed", mismatched),
+                ("operation.changed", invalid),
                 ("voice.changed", json!({"preferences":null})),
                 (
                     "hooks.changed",
@@ -216,6 +219,10 @@ async fn response_order_sequence_gaps_and_reconnect_without_replay() {
     .await;
 
     // Deterministically cover the case where both the socket and the timer are ready.
+    let snapshot = serde_json::from_value(
+        json!({"instanceId":"a","sequence":"0","devices":[],"operations":[]}),
+    )
+    .unwrap();
     for (method, unknown) in [
         (Method::OPERATION, false),
         (Method::CONNECT, true),
@@ -224,7 +231,7 @@ async fn response_order_sequence_gaps_and_reconnect_without_replay() {
         let (reply, result) = oneshot::channel();
         let mut request = Pending::new(method, &json!({}), reply);
         request.deadline = tokio::time::Instant::now();
-        request.complete(json!({"jsonrpc":"2.0","result":{}}));
+        request.complete(json!({"jsonrpc":"2.0","result":{}}), &snapshot);
         let timeout = result.await.unwrap().unwrap_err();
         assert_eq!(timeout.code, "REQUEST_TIMEOUT");
         assert_eq!(timeout.outcome_unknown, unknown);
@@ -236,11 +243,11 @@ async fn response_order_sequence_gaps_and_reconnect_without_replay() {
             let rejected = json!({"code":-32000,"message":"BUSY","data":{"code":"BUSY"}});
             for mut frame in [
                 json!({"result":{"operationId":"task-b","status":"accepted"}}),
+                json!({"result":{"operationId":"task-a","status":"accepted","deviceId":"other"}}),
                 json!({"result":null}),
                 json!({"error":null}),
                 json!({"error":rejected,"result":{"operationId":"task-a","status":"accepted"}}),
                 json!({"error":rejected}),
-                json!({"result":{"operationId":"task-b","status":"completed"}}),
             ] {
                 let request = receive(socket).await;
                 frame["jsonrpc"] = json!("2.0");
@@ -249,7 +256,7 @@ async fn response_order_sequence_gaps_and_reconnect_without_replay() {
             }
         },
         async move |client, view| {
-            for _ in 0..4 {
+            for _ in 0..5 {
                 let error = client.keymap(view.generation, keymap()).await.unwrap_err();
                 assert_eq!(error.code, "INVALID_RESPONSE");
                 assert!(error.outcome_unknown);
@@ -257,12 +264,73 @@ async fn response_order_sequence_gaps_and_reconnect_without_replay() {
             let busy = client.keymap(view.generation, keymap()).await.unwrap_err();
             assert_eq!(busy.code, "BUSY");
             assert!(!busy.outcome_unknown);
-            let lookup = client
-                .operation(view.generation, "task-a".into())
-                .await
-                .unwrap_err();
-            assert_eq!(lookup.code, "INVALID_RESPONSE");
-            assert!(!lookup.outcome_unknown);
+        },
+    )
+    .await;
+
+    // A nested voice request supplies its owner. Lookups without a device id use
+    // the latest event, even when that event arrived while the query was in flight.
+    with_session(
+        async move |socket| {
+            let mut foreign = operation();
+            foreign["deviceId"] = json!("other-keyboard");
+            let mut unrelated = operation();
+            unrelated["operationId"] = json!("task-b");
+            let partial = json!({"operationId":"task-a","status":"completed"});
+            for (method, result) in [
+                ("voice.initialize", foreign.clone()),
+                ("operation.get", unrelated),
+                ("operation.get", partial.clone()),
+                ("operation.get", foreign.clone()),
+                ("operation.pause", foreign),
+                ("operation.resume", partial),
+                ("operation.get", operation()),
+            ] {
+                let request = receive(socket).await;
+                assert_eq!(request["method"], method);
+                if method == "operation.get" && result["deviceId"] == "other-keyboard" {
+                    send_json(socket, event("instance-a", 1, "operation.changed", operation())).await;
+                }
+                send_json(socket, json!({"jsonrpc":"2.0","id":request["id"],"result":result})).await;
+            }
+        },
+        async move |client, view| {
+            let generation = view.generation;
+            let params = json!({"action":"initialize","request":{"deviceId":"x1-test","operationId":"task-a"}});
+            let voice = client.voice(generation, "voice.initialize", params).await.unwrap_err();
+            assert_eq!(voice.code, "INVALID_RESPONSE");
+            assert!(voice.outcome_unknown);
+            for _ in 0..3 {
+                let lookup = client.operation(generation, "task-a".into()).await.unwrap_err();
+                assert_eq!(lookup.code, "INVALID_RESPONSE");
+                assert!(!lookup.outcome_unknown);
+            }
+            for resume in [false, true] {
+                let control = client.control_operation(generation, "task-a".into(), resume)
+                    .await.unwrap_err();
+                assert_eq!(control.code, "INVALID_RESPONSE");
+                assert!(control.outcome_unknown);
+            }
+            assert_eq!(client.operation(generation, "task-a".into()).await.unwrap(), operation());
+        },
+    )
+    .await;
+
+    // An event with a request id must not steal that pending reply or silently skip the event.
+    with_session(
+        async move |socket| {
+            let request = receive(socket).await;
+            let mut invalid = event("instance-a", 1, "operation.changed", operation());
+            invalid["id"] = request["id"].clone();
+            send_json(socket, invalid).await;
+        },
+        async move |client, view| {
+            let error = client.keymap(view.generation, keymap()).await.unwrap_err();
+            assert_eq!(error.code, "CONNECTION_LOST");
+            assert!(error.outcome_unknown);
+            let invalid = until(&client, |v| v.status == "reconnecting").await;
+            assert_eq!(invalid.error.unwrap().code, "INVALID_RESPONSE");
+            assert_eq!(invalid.inspection.unwrap().snapshot.sequence, "0");
         },
     )
     .await;

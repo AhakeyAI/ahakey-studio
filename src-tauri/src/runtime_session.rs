@@ -26,7 +26,6 @@ pub struct RuntimeSession {
     view: watch::Receiver<ClientView>,
 }
 struct Request {
-    method: &'static str,
     params: Value,
     generation: u64,
     pending: Pending,
@@ -63,7 +62,6 @@ impl RuntimeSession {
         let pending = Pending::new(method, &params, reply);
         self.sender
             .try_send(Command::Request(Request {
-                method: method.name,
                 params,
                 generation,
                 pending,
