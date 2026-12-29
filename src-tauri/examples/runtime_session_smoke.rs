@@ -19,6 +19,63 @@ async fn until(client: &RuntimeSession, predicate: impl Fn(&ClientView) -> bool)
     .await
     .expect("Runtime state deadline")
 }
+
+async fn verify_restart(client: &RuntimeSession, previous: &ClientView) {
+    let marker = std::env::var_os("AHAKEY_SMOKE_RESTART").expect("restart marker required");
+    let original = previous.inspection.as_ref().unwrap();
+    let mut receipts = Vec::new();
+    for id in [
+        "studio-smoke-keymap",
+        "studio-smoke-oled",
+        "studio-smoke-fields",
+    ] {
+        let receipt = client
+            .operation(previous.generation, id.into())
+            .await
+            .unwrap();
+        assert_eq!(receipt["deviceId"], "mock-x1");
+        assert_eq!(receipt["status"], "completed");
+        receipts.push((id, receipt));
+    }
+    // The supervisor changes both endpoint and token. Do not call reconnect()
+    // here: the existing driver must rediscover the replacement on its own.
+    std::fs::write(marker, []).unwrap();
+    let next = until(client, |v| {
+        v.status == "connected"
+            && v.generation > previous.generation
+            && v.inspection
+                .as_ref()
+                .is_some_and(|i| i.instance_id != original.instance_id)
+    })
+    .await;
+    let snapshot = &next.inspection.as_ref().unwrap().snapshot;
+    assert_eq!(snapshot.operations.len(), receipts.len());
+    for (id, expected) in receipts {
+        let op = snapshot
+            .operations
+            .iter()
+            .find(|op| op.operation_id == id)
+            .unwrap();
+        assert_eq!(op.device_id, "mock-x1");
+        assert_eq!(op.status, "completed");
+        assert_eq!(
+            client.operation(next.generation, id.into()).await.unwrap(),
+            expected
+        );
+    }
+    assert_eq!(
+        client
+            .operation(previous.generation, "studio-smoke-keymap".into())
+            .await
+            .unwrap_err()
+            .code,
+        "STALE_CONNECTION"
+    );
+    println!(
+        "PASS: automatic rediscovery after Runtime restart, original keymap, OLED and field receipts, old connection rejected"
+    );
+}
+
 #[tokio::main]
 async fn main() {
     let path = PathBuf::from(
@@ -393,6 +450,7 @@ async fn main() {
             "PASS: verified standby and scoped lights over device.control without synthesizing key evidence"
         );
     }
+    verify_restart(&client, &reconnected).await;
     drop(client);
     worker.await.unwrap();
     println!(
