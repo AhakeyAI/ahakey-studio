@@ -17,6 +17,13 @@ Studio 负责编辑、确认、操作记录和原生窗口。Runtime 拥有设�
 - [reply.rs](../src-tauri/src/runtime_client/reply.rs) 解析协议应答。[pending.rs](../src-tauri/src/runtime_session/pending.rs) 校验截止时间和操作 ID。尚未发送的写入可以明确报告未提交。已发送的写入遇到无效回执时，保留原任务 ID 供查询。
 - [snapshot.rs](../src-tauri/src/runtime_client/snapshot.rs) 定义首次连接和增量事件共用的字段检查。已知主题的数据无效或已知任务被归给其他设备时，不覆盖现有状态，也不推进事件序号。
 
+## 写入回执与恢复
+
+[useWorkspace.ts](../src/features/workspace/useWorkspace.ts) 负责本地草稿和任务的持久化。[useTaskRecovery.ts](../src/features/workspace/useTaskRecovery.ts) 统一处理改键、拨杆、设置和 OLED 的提交、查询、暂停和继续。编辑器先保存草稿与原任务，再由工作区提交一次。明确拒绝会保留草稿，结果未知时只按原 ID 查询。断线、更新的订阅状态或新查询会使旧响应失效。
+
+- [method.rs](../src-tauri/src/runtime_session/method.rs) 区分写入受理回执和完整任务记录。[pending.rs](../src-tauri/src/runtime_session/pending.rs) 对照当前快照校验任务身份。订阅事件、初始快照和查询结果必须指向同一台设备。
+- [operations.ts](../src/features/workspace/operations.ts) 把完整回执交给对应编辑器，按字段证据和草稿修订号对账。[rows.ts](../src/features/tasks/rows.ts) 同时匹配设备与任务 ID，避免将其他键盘的状态或控制按钮放到本地记录上。
+
 ## 语音状态
 
 [voiceState.ts](../src/runtime/voiceState.ts) 统一判定按键等待、麦克风启动、录音、转写、整理和输出状态。[presentation.ts](../src/features/voice/presentation.ts) 负责界面文案。上一句转写或整理时允许开始下一次录音，设置仍锁定。按键正在判定时，试录不能抢占按键。
@@ -44,4 +51,4 @@ cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D w
 npm run test:runtime
 ```
 
-界面测试使用模拟的 Tauri 接口。`test:runtime` 通过实际 WebSocket 连接隔离的 Runtime 模拟设备。实体键盘、麦克风、系统授权与跨应用粘贴需要单独验收。
+界面测试使用模拟的 Tauri 接口。`test:runtime` 通过实际 WebSocket 连接隔离的 Runtime 模拟设备。脚本保留同一个 Studio 客户端，重启模拟 Runtime，验证自动发现、新旧会话隔离，以及改键、屏幕和配置三类回执的一致性。实体键盘、麦克风、系统授权与跨应用粘贴需要单独验收。
